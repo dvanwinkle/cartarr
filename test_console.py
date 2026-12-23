@@ -115,3 +115,41 @@ class Console(unittest.TestCase):
         rh.return_value.wants.return_value = [WANT]
         self.c.poll()
         self.assertTrue(self.store.all()[7]["paused"])
+
+    def test_preview_offline(self):
+        self.c.cfg["MODE"] = "upload"
+        self.c.action({"action": "preview"})
+        self.assertEqual(self.c.cfg["MODE"], "preview")
+        with patch.dict(os.environ, ENABLE_LIVE="true"):
+            self.assertEqual(Controller(self.store).cfg["MODE"], "preview")
+
+    def test_secret_mount(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(b"mounted-token")
+            file.flush()
+            with patch.dict(
+                os.environ, RH_TOKEN_FILE=file.name, RH_URL="https://games.example.org"
+            ):
+                c = Controller(self.store)
+                c.action({"action": "preview"})
+                self.assertNotIn(
+                    "mounted-token",
+                    c.db.execute(
+                        "SELECT value FROM settings WHERE key='config'"
+                    ).fetchone()[0],
+                )
+                self.assertEqual(
+                    Controller(self.store).cfg["RH_TOKEN"], "mounted-token"
+                )
+                with self.assertRaises(Problem):
+                    c.configure(
+                        dict(
+                            config=dict(
+                                self.c.snapshot["config"],
+                                RH_URL="https://other.example.org",
+                            )
+                        ),
+                        True,
+                    )

@@ -32,7 +32,7 @@ Open http://127.0.0.1:7879 and sign in as **admin** with UI_PASSWORD. Keep the c
 
 ## Configuration and delivery
 
-The host controls ENABLE_LIVE (default false), DOWNLOADS, INBOX, DB, BIND, PORT and UI_PASSWORD. UI_PASSWORD_FILE can point to a mounted secret. For an existing environment, Settings also accepts initial values via RH_URL, RH_TOKEN, PROWLARR_URL, PROWLARR_KEY, INDEXER_IDS, RDT_URL, RDT_USER, RDT_PASSWORD, REMOTE_ROOT, MODE, POLL_SECONDS and SEARCH_SECONDS. The three service secrets support a corresponding _FILE path. Saved settings take precedence and include plaintext credentials in SQLite. Protect the state volume and backups. Changing an endpoint requires reentering its secret. Use a separate state volume per RetroHarbor instance.
+The host controls ENABLE_LIVE (default false), DOWNLOADS, INBOX, DB, BIND, PORT and UI_PASSWORD. UI_PASSWORD_FILE can point to a mounted secret. For an existing environment, Settings also accepts initial values via RH_URL, RH_TOKEN, PROWLARR_URL, PROWLARR_KEY, INDEXER_IDS, RDT_URL, RDT_USER, RDT_PASSWORD, REMOTE_ROOT, MODE, POLL_SECONDS and SEARCH_SECONDS. The three service secrets support a corresponding _FILE path. Mounted secrets override saved credentials and stay out of new settings writes. Saved settings take precedence over ordinary environment values and include web-entered credentials in plaintext in SQLite. Protect the state volume and backups. Changing an endpoint requires reentering its secret. Use a separate state volume per RetroHarbor instance.
 
 Optionally mount a trusted JSON file read-only and set RULES to its container path. Keep file-managed IDs separate from web approvals. For example, replace these dummy values before use.
 
@@ -51,6 +51,9 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m unittest -v
 node --check ui.js
+# Optional with Google Chrome installed, refreshes the synthetic screenshot
+.venv/bin/pip install playwright==1.66.1
+.venv/bin/python browser_smoke.py
 # With UI_PASSWORD exported, start a local preview
 .venv/bin/python app.py
 ```

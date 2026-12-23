@@ -69,6 +69,8 @@ def clients(cfg):
         "Check poll and search intervals",
     )
     require(cfg["MODE"] in ("preview", "upload", "folder"), "Invalid mode")
+    if cfg["RDT_URL"]:
+        RDT(cfg["RDT_URL"], cfg["RDT_USER"], cfg["RDT_PASSWORD"])
     rdt = None
     if cfg["MODE"] != "preview":
         require(
@@ -108,6 +110,9 @@ class Controller:
         self.cfg = {k: os.getenv(k, v) for k, v in DEFAULTS.items()}
         self.cfg.update({k: secret(k) for k in SECRETS})
         self.cfg.update(saved.get("config", {}))
+        self.managed = {k for k in SECRETS if os.getenv(k + "_FILE")}
+        for key in self.managed:
+            self.cfg[key] = secret(key)
         self.cfg.update(
             DOWNLOADS=os.getenv("DOWNLOADS", "/downloads"),
             INBOX=os.getenv("INBOX", "/inbox"),
@@ -121,6 +126,7 @@ class Controller:
         self.busy = False
         self.commands = queue.Queue(1)
         self.due = 0
+        self.completed = 0
         self.snapshot = {}
 
     def approvals(self):
@@ -141,6 +147,7 @@ class Controller:
         ).fetchall()
         self.snapshot = dict(
             config={k: self.cfg[k] for k in DEFAULTS},
+            managed=list(self.managed),
             stored=[k for k in SECRETS if self.cfg[k]],
             live=self.live,
             jobs=list(self.store.all().values()),
@@ -149,6 +156,7 @@ class Controller:
             last=self.last,
             result=self.result,
             formats=list(FORMATS),
+            completed=self.completed,
             busy=self.busy,
         )
 
@@ -180,6 +188,13 @@ class Controller:
         for k in DEFAULTS:
             cfg[k] = values[k].strip()
         for key, url in SECRETS.items():
+            if key in self.managed:
+                require(
+                    not values.get(key)
+                    and (not self.cfg[url] or cfg[url] == self.cfg[url]),
+                    "Mounted credentials require a fixed endpoint",
+                )
+                continue
             if cfg[url] != self.cfg[url]:
                 cfg[key] = ""
             if values.get(key):
@@ -210,7 +225,10 @@ class Controller:
             return "Connections verified • " + (
                 "including RDTClient" if rdt else "preview skips RDTClient"
             )
-        self.save("config", {k: cfg[k] for k in (*DEFAULTS, *SECRETS)})
+        self.save(
+            "config",
+            {k: cfg[k] for k in (*DEFAULTS, *SECRETS) if k not in self.managed},
+        )
         self.cfg = cfg
         self.poll()
         return "Settings saved"
@@ -219,6 +237,17 @@ class Controller:
         op = data["action"]
         if op in ("test", "save"):
             return self.configure(data, op == "test")
+        if op == "preview":
+            self.cfg["MODE"] = "preview"
+            self.save(
+                "config",
+                {
+                    k: self.cfg[k]
+                    for k in (*DEFAULTS, *SECRETS)
+                    if k not in self.managed
+                },
+            )
+            return "Preview enabled • existing provider transfers continue"
         if op == "sync":
             self.poll()
             return self.status
@@ -315,6 +344,8 @@ class Controller:
             except Exception as exc:
                 self.result = error(exc)
                 self.due = max(self.due, time.time() + 15)
+            if command is not None:
+                self.completed += 1
             self.busy = False
             self.view()
 
@@ -370,8 +401,11 @@ def application(controller, password):
                     raise ValueError
                 if controller.busy:
                     raise queue.Full
+                previous = controller.completed
                 controller.commands.put_nowait(data)
-                return reply(b"{}", "202 Accepted")
+                return reply(
+                    json.dumps({"previous": previous}).encode(), "202 Accepted"
+                )
             except queue.Full:
                 return reply(b"{}", "409 Busy")
             except (ValueError, RecursionError):

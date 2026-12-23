@@ -155,6 +155,24 @@ class Flow(unittest.TestCase):
         self.assertIn("changed", self.tick())
         self.assertFalse(list(self.inbox.iterdir()))
 
+    def test_system_mismatch(self):
+        self.rh.wants.return_value[0]["systems"] = ["NES"]
+        self.assertIn("mismatch", self.tick())
+        self.rdt.add.assert_not_called()
+
+    def test_read_only_inbox(self):
+        self.cfg["MODE"] = "upload"
+        self.rdt.lookup.return_value = self.done
+        self.rh.inbox.return_value["writable"] = False
+        self.assertIn("read-only", self.tick())
+        self.rh.upload.assert_not_called()
+
+    def test_changed_rule(self):
+        self.tick()
+        self.rules.write_text(json.dumps({"7": dict(RULE, btih="b" * 40)}))
+        self.assertIn("Rule changed", self.tick())
+        self.rdt.add.assert_called_once()
+
 
 class Contracts(unittest.TestCase):
     def test_rh(self):

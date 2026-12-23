@@ -64,7 +64,14 @@ class Client:
                     raise Problem("RetroHarbor returned HTML • check proxy sign-in")
                 if plain:
                     return body.strip()
-                return json.loads(body)
+                result = json.loads(body)
+                if (
+                    isinstance(self, Harbor)
+                    and self.headers["Authorization"][7:] in str(result)
+                    and len(self.headers["Authorization"]) > 16
+                ):
+                    raise Problem("Unexpected credential in response")
+                return result
         except HTTPError as err:
             message = "HTTP " + str(err.code)
             if err.code == 413:
@@ -107,6 +114,7 @@ class Harbor(Client):
             type(w["id"]) is not int
             or w["id"] <= 0
             or not isinstance(w["systems"], list)
+            or not all(isinstance(s, str) for s in w["systems"])
             or not isinstance(w["name"], str)
             or not isinstance(w["state"], str)
             for w in rows
@@ -152,9 +160,16 @@ class Prowlarr(Client):
         )
         rows = self.call("/api/v1/search?" + query)
         return [
-            dict(title=r["title"], indexer=r["indexerId"], hash=h)
+            dict(title=r["title"][:300], indexer=r["indexerId"], hash=h)
             for r in rows
-            if r.get("indexerId") in self.ids
+            if type(r.get("indexerId")) is int
+            and r.get("indexerId") in self.ids
+            and isinstance(r.get("title"), str)
+            and not re.search(r"https?://|magnet:|apikey=", r["title"], re.I)
+            and not (
+                len(self.headers["X-Api-Key"]) >= 8
+                and self.headers["X-Api-Key"] in r["title"]
+            )
             and str(r.get("protocol")).lower() == "torrent"
             and not r.get("rejections")
             and (h := btih(r))
@@ -173,6 +188,8 @@ class RDT(Client):
 
     def lookup(self, digest):
         rows = self.call("/api/v2/torrents/info?hashes=" + digest)
+        if not isinstance(rows, list):
+            raise Problem("Unexpected RDT response")
         for row in rows:
             if row["hash"].lower() == digest:
                 if row.get("category") != "cartarr":

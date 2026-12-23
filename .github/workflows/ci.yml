@@ -21,6 +21,10 @@ jobs:
           pip install -r requirements.txt
           python -m unittest -v
           node --check ui.js
+          if [ "${{ matrix.python }}" = "3.12" ]; then
+            pip install playwright==1.66.1
+            python browser_smoke.py
+          fi
           cp .env.example .env
           export UI_PASSWORD=synthetic-test-password
           docker compose config -q

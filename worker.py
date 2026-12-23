@@ -35,7 +35,8 @@ def release_rules(path):
 def validate_rules(rules):
     for key, rule in rules.items():
         if (
-            not key.isdecimal()
+            set(rule) != {"system", "btih", "sha256"}
+            or not key.isdecimal()
             or rule["system"] not in FORMATS
             or not re.fullmatch("[0-9a-f]{40}", rule["btih"])
             or not re.fullmatch("[0-9a-f]{64}", rule["sha256"])
@@ -305,6 +306,12 @@ class Worker:
             self.rdt.add(rule["btih"])
             job["phase"] = "queued"
             return "Queued"
+        if (
+            type(row["progress"]) not in (int, float)
+            or not 0 <= row["progress"] <= 1
+            or not isinstance(row["state"], str)
+        ):
+            raise Problem("Unexpected RDT progress")
         job.update(
             phase="tracking", rule=rule, progress=row["progress"], provider=row["state"]
         )
