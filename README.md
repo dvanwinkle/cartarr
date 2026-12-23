@@ -1,0 +1,60 @@
+# Cartarr
+
+[![Test and publish](https://github.com/dvanwinkle/cartarr/actions/workflows/ci.yml/badge.svg)](https://github.com/dvanwinkle/cartarr/actions/workflows/ci.yml)
+
+Cartarr is a self-hosted companion to RetroHarbor for acquiring **authorized homebrew**. It watches the want list, searches allowed Prowlarr indexers, tracks approved transfers through RDTClient and verifies cartridges before inbox delivery. RetroHarbor handles filing, collections and devices.
+
+**Alpha.** Start in preview. The integration tests use simulated services. Check your versions, mounts and permissions before enabling live actions.
+
+![Cartarr Wanted view with synthetic games](docs/preview.png)
+
+## Start locally
+
+For a prebuilt container see [Portainer and rollback](docs/PORTAINER.md). For a source build on Docker Compose, run these commands in a fresh clone.
+
+```sh
+umask 077
+cp .env.example .env
+mkdir -p /tmp/cartarr-preview/completed /tmp/cartarr-preview/inbox
+# Set UI_PASSWORD to a unique password of at least 12 characters.
+# Set DOWNLOAD_PATH and INBOX_PATH to the two absolute paths above.
+docker compose config --quiet
+docker compose up --build -d
+```
+
+Open http://127.0.0.1:7879 and sign in as **admin** with UI_PASSWORD. Keep the console private. Basic authentication needs loopback, an SSH tunnel or a trusted HTTPS proxy. Avoid proxy request-body logging. For a remote host run `ssh -L 7879:127.0.0.1:7879 user@server`.
+
+1. In **Settings**, enter the exact HTTPS origin of RetroHarbor without /api/v1, a read token, the Prowlarr address and API key, and comma-separated torrent indexer IDs. Use addresses reachable from the container. Prefer HTTPS. Plain HTTP exposes credentials on the network. For private CAs mount a PEM trust bundle read-only and set SSL_CERT_FILE to its container path.
+2. **Test connections** reads collections, wants and configured indexers. **Save & sync** starts polling. Preview sends waiting titles to allowed indexers and stores local results. It skips RDTClient and all delivery. Defaults are five minutes per sync and six hours per search, up to 20 automatic searches per poll.
+3. Open **Wanted → Releases**. Search by an alternate title, block unwanted hashes, or approve a candidate. Verify redistribution rights, the 40-digit v1 BTIH and the SHA-256 of the **uncompressed cartridge** independently with the developer. Select the exact system. An indexer listing cannot establish permission.
+4. In live mode the next sync can automatically submit matching releases. Only a waiting IGDB ID, approved system and exact torrent hash qualify. URL-only, tracker-dependent and v2-only torrents are unsupported. RDTClient may send the hash to a third party.
+5. Use **Queue** for progress and inbox status. **History** shows the last 200 changes from a 5,000-event log. Only arrived or sent confirms a want. A held item needs attention in RetroHarbor.
+
+## Configuration and delivery
+
+The host controls ENABLE_LIVE (default false), DOWNLOADS, INBOX, DB, BIND, PORT and UI_PASSWORD. UI_PASSWORD_FILE can point to a mounted secret. For an existing environment, Settings also accepts initial values via RH_URL, RH_TOKEN, PROWLARR_URL, PROWLARR_KEY, INDEXER_IDS, RDT_URL, RDT_USER, RDT_PASSWORD, REMOTE_ROOT, MODE, POLL_SECONDS and SEARCH_SECONDS. The three service secrets support a corresponding _FILE path. Saved settings take precedence and include plaintext credentials in SQLite. Protect the state volume and backups. Changing an endpoint requires reentering its secret. Use a separate state volume per RetroHarbor instance.
+
+Optionally mount a trusted JSON file read-only and set RULES to its container path. Keep file-managed IDs separate from web approvals. For example, replace these dummy values before use.
+
+```json
+{"7":{"system":"Game Boy","btih":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+```
+
+Follow [the deployment guide](docs/PORTAINER.md) before enabling live operation. Cartarr requires one supported cartridge or a ZIP with a single root-level cartridge. Input and output are each limited to 128 MiB. Symlinks are rejected. Supported formats are in [worker.py](worker.py). Folder mode uses a no-overwrite hard link. Upload mode sends raw bytes to a writable inbox with a manage token. Review [the RetroHarbor API contract](docs/API.md).
+
+## Development
+
+Use Linux or macOS, Python 3.12+, OpenSSL and Node for the JavaScript syntax check.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m unittest -v
+node --check ui.js
+# With UI_PASSWORD exported, start a local preview
+.venv/bin/python app.py
+```
+
+The tests use synthetic bytes and a loopback TLS fixture. Pull requests run tests, a preview smoke test and a multi-platform build. Pushes to main and v-prefixed tags publish linux/amd64 and linux/arm64 images to ghcr.io/dvanwinkle/cartarr with the branch or tag and sha-<full commit>. No deployment runs.
+
+[GNU GPL version 3](LICENSE)

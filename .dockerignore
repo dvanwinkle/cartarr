@@ -1,0 +1,7 @@
+*
+!*.py
+!dashboard.html
+!requirements.txt
+!ui.js
+!style.css
+!LICENSE

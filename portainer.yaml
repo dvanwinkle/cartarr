@@ -1,0 +1,27 @@
+services:
+  cartarr:
+    image: ghcr.io/dvanwinkle/cartarr:${CARTARR_TAG:-main}
+    environment:
+      UI_PASSWORD: ${UI_PASSWORD:?set UI_PASSWORD}
+      ENABLE_LIVE: ${ENABLE_LIVE:-false}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7879:7879"
+    volumes:
+      - state:/config
+      - type: bind
+        source: ${DOWNLOAD_PATH:?set DOWNLOAD_PATH}
+        target: /downloads
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${INBOX_PATH:?set INBOX_PATH}
+        target: /inbox
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  state:

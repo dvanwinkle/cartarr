@@ -1,0 +1,9 @@
+.env
+rules.json
+*.sqlite*
+__pycache__/
+.venv/
+.ruff_cache/
+.DS_Store
+CODEX-HANDOFF.md
+*.lock
