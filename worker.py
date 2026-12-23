@@ -16,15 +16,31 @@ import zipfile
 
 from services import Problem
 
+# Keys are RetroHarbor display labels. Keep the original label on every approval
+# and recheck it against the live want before submission and delivery.
 FORMATS = {
-    "Game Boy": ".gb",
-    "Game Boy Color": ".gbc",
-    "Game Boy Advance": ".gba",
-    "NES": ".nes",
-    "SNES": ".sfc",
-    "Sega Genesis": ".gen",
-    "Nintendo DS": ".nds",
+    "Game Boy": (".gb",),
+    "Game Boy Color": (".gbc",),
+    "Game Boy Advance": (".gba",),
+    "Nintendo Entertainment System": (".nes",),
+    "Super Nintendo Entertainment System": (".sfc", ".smc"),
+    "Nintendo 64": (".n64", ".z64", ".v64"),
+    "Nintendo DS": (".nds",),
+    "Sega Mega Drive/Genesis": (".gen", ".md"),
+    "Sega Game Gear": (".gg",),
+    "Sega Master System/Mark III": (".sms",),
+    "PC Engine": (".pce",),
 }
+for alias, label in {
+    "NES": "Nintendo Entertainment System",
+    "SNES": "Super Nintendo Entertainment System",
+    "N64": "Nintendo 64",
+    "Sega Genesis": "Sega Mega Drive/Genesis",
+    "Sega Mega Drive": "Sega Mega Drive/Genesis",
+    "Game Gear": "Sega Game Gear",
+    "Sega Master System": "Sega Master System/Mark III",
+}.items():
+    FORMATS[alias] = FORMATS[label]
 LIMIT = 128 * 1024 * 1024
 
 
@@ -52,7 +68,8 @@ def cartridge(root, remote, location, rule):
     relative = Path(location).relative_to(remote)
     if ".." in relative.parts or not relative.parts:
         raise Problem("Invalid content path")
-    ext = FORMATS[rule["system"]]
+    extensions = FORMATS[rule["system"]]
+    accepted = (*extensions, ".zip")
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with ExitStack() as stack:
 
@@ -67,7 +84,7 @@ def cartridge(root, remote, location, rule):
                 fd = opened(part, fd)
             if stat.S_ISDIR(os.fstat(fd).st_mode):
                 options = [
-                    n for n in os.listdir(fd) if Path(n).suffix.lower() in (ext, ".zip")
+                    n for n in os.listdir(fd) if Path(n).suffix.lower() in accepted
                 ]
                 if len(options) != 1:
                     raise Problem("Expected one matching file in download")
@@ -79,7 +96,7 @@ def cartridge(root, remote, location, rule):
             ) from exc
         suffix = Path(part).suffix.lower()
         before = os.fstat(fd)
-        if suffix not in (ext, ".zip") or not stat.S_ISREG(before.st_mode):
+        if suffix not in accepted or not stat.S_ISREG(before.st_mode):
             raise Problem("Unexpected file type")
         with open(fd, "rb", closefd=False) as file:
             data = file.read(LIMIT + 1)
@@ -107,8 +124,9 @@ def cartridge(root, remote, location, rule):
             if len(files) != 1:
                 raise Problem("Expected a single cartridge in ZIP")
             item = files[0]
+            suffix = Path(item.filename).suffix.lower()
             if (
-                not item.filename.lower().endswith(ext)
+                suffix not in extensions
                 or "/" in item.filename
                 or "\\" in item.filename
                 or item.file_size > LIMIT
@@ -125,7 +143,7 @@ def cartridge(root, remote, location, rule):
         or hashlib.sha256(data).hexdigest() != rule["sha256"]
     ):
         raise Problem("Cartridge verification failed")
-    return data
+    return data, suffix
 
 
 def publish(folder, name, data):
@@ -324,11 +342,11 @@ class Worker:
             "stoppedUP",
         ):
             return "RDT • " + row["state"] + " " + format(row["progress"], ".0%")
-        data = cartridge(
+        data, suffix = cartridge(
             self.cfg["DOWNLOADS"], self.cfg["REMOTE_ROOT"], row["content_path"], rule
         )
         name = re.sub(r"[^\w .()-]", "_", job["name"]).strip(" .")[:55] or "Game"
-        filename = name + " (" + str(job["id"]) + ")" + FORMATS[rule["system"]]
+        filename = name + " (" + str(job["id"]) + ")" + suffix
         if self.cfg["MODE"] == "upload" and self.rh.inbox()["writable"] is not True:
             return "Inbox is read-only"
         # Last check before committing the delivery intent.

@@ -14,7 +14,17 @@ def run():
         patch("app.Prowlarr") as index,
     ):
         rh.return_value.wants.return_value = [
-            WANT,
+            dict(WANT, systems=["Nintendo 64"]),
+            dict(
+                WANT,
+                id=9,
+                systems=[
+                    "Nintendo Entertainment System",
+                    "Super Nintendo Entertainment System",
+                ],
+            ),
+            dict(WANT, id=10, systems=[]),
+            dict(WANT, id=11, systems=["Unknown platform"]),
             dict(WANT, id=8, name="Starlight", state="sent"),
         ]
         index.return_value.ids = [1]
@@ -53,11 +63,25 @@ with sync_playwright() as p:
     ).items():
         page.fill("[name=" + key + "]", value)
     page.click("[value=save]")
+    for key, reason in [(10, "did not specify"), (11, "Unknown platform")]:
+        page.click(f'[data-id="{key}"]')
+        assert reason in page.inner_text("#review .hint")
+        assert page.locator("#review select").count() == 0
+        page.click("[data-op=close]")
+    page.click('[data-id="9"]')
+    page.click("summary")
+    assert page.input_value("[name=system]") == ""
+    assert page.locator("[name=system] option").all_text_contents() == [
+        "Select system",
+        "Nintendo Entertainment System",
+        "Super Nintendo Entertainment System",
+    ]
+    page.click("[data-op=close]")
     page.click('[data-id="7"]')
     page.click("#search button")
     page.get_by_text("Updated • Moon", exact=True).wait_for()
     page.click("summary")
-    page.select_option("[name=system]", "Game Boy")
+    assert page.input_value("[name=system]") == "Nintendo 64"
     page.fill("[name=sha256]", RULE["sha256"])
     page.check("[name=authorized]")
     page.click(".approval button")

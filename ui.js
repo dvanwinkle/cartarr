@@ -101,6 +101,11 @@ function review() {
   if (!j) return;
   const can = waiting(j) && j.phase === "search";
   const blocked = j.blocked || [];
+  const systems = [...new Set(j.systems.filter(s => state.formats.includes(s)))];
+  const choices = systems.map(s => `<option>${esc(s)}</option>`).join("");
+  const reason = j.systems.length
+    ? `Cartarr cannot import this system yet (${esc(j.systems.join(", "))}).`
+    : "RetroHarbor did not specify a system. Choose one in RetroHarbor, then sync Cartarr.";
   $("#review").innerHTML =
     `<div class="bar"><h2>${esc(j.name)} · #${j.id}</h2>${button("Close", "close")}</div>
  <div class="pad"><b>${esc(j.note)}</b><p>${esc(j.detail)} ${esc(j.incident)}</p>${esc(j.filename)}
@@ -118,12 +123,7 @@ function review() {
        (
          m,
        ) => `<div class="card pad"><b>${esc(m.title)}</b> · Indexer ${esc(m.indexer)}<br><code>${esc(m.hash)}</code><div class="pair">${button("Block", "block", "", m.hash)}</div>
- <details><summary>Approve this release</summary><form class="approval" data-hash="${esc(m.hash)}"><label>System<select required name="system"><option value="">Select system</option>${j.systems
-   .filter((s) => state.formats.includes(s))
-   .map((s) => `<option>${esc(s)}</option>`)
-   .join(
-     "",
-   )}</select></label><label>Cartridge SHA-256<input required name="sha256" pattern="[0-9a-fA-F]{64}"></label><label><input required type="checkbox" name="authorized"> I have permission to download this release.</label><button class="primary">Approve for automatic matching</button></form></details></div>`,
+ ${systems.length ? `<details><summary>Approve this release</summary><form class="approval" data-hash="${esc(m.hash)}"><label>System<select required name="system">${systems.length > 1 ? '<option value="">Select system</option>' : ""}${choices}</select></label><label>Cartridge SHA-256<input required name="sha256" pattern="[0-9a-fA-F]{64}"></label><label><input required type="checkbox" name="authorized"> I have permission to download this release.</label><button class="primary">Approve for automatic matching</button></form></details>` : `<p class="hint">${reason}</p>`}</div>`,
      )
      .join("") || "<p>No eligible candidates cached.</p>"
  }`

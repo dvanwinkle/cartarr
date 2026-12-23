@@ -121,8 +121,41 @@ class Flow(unittest.TestCase):
                     cartridge(self.root, "/data", "/data/payload.zip", RULE)
             else:
                 self.assertEqual(
-                    cartridge(self.root, "/data", "/data/payload.zip", RULE), ROM
+                    cartridge(self.root, "/data", "/data/payload.zip", RULE),
+                    (ROM, ".gb"),
                 )
+
+    def test_console_extensions(self):
+        for label, extensions in [
+            ("Super Nintendo Entertainment System", ["smc", "sfc"]),
+            ("Nintendo Entertainment System", ["nes"]),
+            ("Nintendo 64", ["z64", "n64", "v64"]),
+            ("Sega Mega Drive/Genesis", ["gen", "md"]),
+        ]:
+            for ext in extensions:
+                with self.subTest(label=label, ext=ext):
+                    rule = dict(RULE, system=label)
+                    name = "Game." + ext.upper()
+                    (self.root / name).write_bytes(ROM)
+                    with zipfile.ZipFile(self.root / "game.zip", "w") as z:
+                        z.writestr(name, ROM)
+                    for path in [name, "game.zip"]:
+                        self.assertEqual(
+                            cartridge(self.root, "/data", "/data/" + path, rule),
+                            (ROM, "." + ext),
+                        )
+                    with self.assertRaises(Problem):
+                        cartridge(self.root, "/data", "/data/game.zip", RULE)
+
+    def test_n64_handoff_keeps_byte_order_extension(self):
+        system = "Nintendo 64"
+        self.rules.write_text(json.dumps({"7": dict(RULE, system=system)}))
+        self.rh.wants.return_value = [dict(WANT, systems=[system])]
+        self.rdt.lookup.return_value = dict(self.done, content_path="/data/game.zip")
+        with zipfile.ZipFile(self.root / "game.zip", "w") as archive:
+            archive.writestr("Moon.Z64", ROM)
+        self.assertIn("Awaiting", self.tick())
+        self.assertEqual((self.inbox / "Moon (7).z64").read_bytes(), ROM)
 
     def test_escape(self):
         (self.root / "link.gb").symlink_to(self.file)
