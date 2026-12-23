@@ -188,6 +188,10 @@ class Contracts(unittest.TestCase):
         )
         self.assertEqual(request.data, ROM)
         self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(
+            request.get_header("User-agent"),
+            "Cartarr/0.1 (+https://github.com/dvanwinkle/cartarr)",
+        )
         self.assertFalse(request.has_header("Origin"))
         self.assertIsNone(NoRedirect().redirect_request(None))
 

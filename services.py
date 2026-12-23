@@ -35,7 +35,10 @@ class Client:
             or parts.fragment
         ):
             raise ValueError("Invalid service URL")
-        self.headers = headers or {}
+        self.headers = {
+            "User-Agent": "Cartarr/0.1 (+https://github.com/dvanwinkle/cartarr)",
+            **(headers or {}),
+        }
         self.http = build_opener(
             ProxyHandler({}),
             NoRedirect(),
