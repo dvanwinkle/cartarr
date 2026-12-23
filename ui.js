@@ -96,6 +96,32 @@ function rows() {
     list.join("") ||
     `<div class="empty"><h2>${term || filter ? "No matching records" : page === "Queue" ? "Queue is clear" : page === "History" ? "No activity yet" : "No wants yet"}</h2>${page === "Wanted" && !term ? "Add a want in RetroHarbor, then sync here." : ""}</div>`;
 }
+function bindCartridge(form, job) {
+  const system = form.elements.system;
+  const area = form.querySelector(".cartridge");
+  const manual = '<label>Cartridge SHA-256<input required name="sha256" pattern="[0-9a-fA-F]{64}"></label>';
+  function render() {
+    area.innerHTML = "";
+    if (!system.value) return;
+    const rows = job.datMatches?.[system.value] || [];
+    if (!rows.length) {
+      area.innerHTML = '<p>No matching DAT checksum. Enter the developer’s SHA-256 for the uncompressed cartridge.</p>' + manual;
+      return;
+    }
+    area.innerHTML = `<label>Cartridge from local DAT<select name="dat" required>
+      ${rows.length > 1 ? '<option value="">Choose edition</option>' : ""}
+      ${rows.map(row => `<option value="${esc(row.sha256)}">${esc(row.name)}${rows.filter(r => r.name === row.name).length > 1 ? " · " + esc(row.sha256.slice(0, 10)) : ""}</option>`).join("")}
+      </select></label><p>Cartarr will verify the cartridge automatically.</p>
+      <label><input type="checkbox"> Enter a different checksum manually</label><div></div>`;
+    const toggle = area.querySelector("input");
+    toggle.onchange = () => {
+      form.elements.dat.disabled = toggle.checked;
+      area.lastElementChild.innerHTML = toggle.checked ? manual : "";
+    };
+  }
+  system.onchange = render;
+  render();
+}
 function review() {
   const j = state.jobs.find((x) => x.id === selected);
   if (!j) return;
@@ -114,7 +140,7 @@ function review() {
  ${
    can
      ? `<form id="search" class="pair"><input name="query" aria-label="Release query" maxlength="150" value="${esc(j.query || j.name)}"><button class="primary">Search</button></form>
- <p>Only approve developer-authorized homebrew. Verify the torrent hash and obtain the uncompressed cartridge digest from a trusted source.</p>
+ <p>Only approve developer-authorized homebrew. Verify the torrent hash and choose the matching cartridge edition. A DAT match does not grant permission.</p>
  ${blocked.map((h) => `<div class="pair"><code>${esc(h)}</code>${button("Unblock", "unblock", "", h)}</div>`).join("")}
  ${
    (j.matches || [])
@@ -123,12 +149,13 @@ function review() {
        (
          m,
        ) => `<div class="card pad"><b>${esc(m.title)}</b> · Indexer ${esc(m.indexer)}<br><code>${esc(m.hash)}</code><div class="pair">${button("Block", "block", "", m.hash)}</div>
- ${systems.length ? `<details><summary>Approve this release</summary><form class="approval" data-hash="${esc(m.hash)}"><label>System<select required name="system">${systems.length > 1 ? '<option value="">Select system</option>' : ""}${choices}</select></label><label>Cartridge SHA-256<input required name="sha256" pattern="[0-9a-fA-F]{64}"></label><label><input required type="checkbox" name="authorized"> I have permission to download this release.</label><button class="primary">Approve for automatic matching</button></form></details>` : `<p class="hint">${reason}</p>`}</div>`,
+ ${systems.length ? `<details><summary>Approve this release</summary><form class="approval" data-hash="${esc(m.hash)}"><label>System<select required name="system">${systems.length > 1 ? '<option value="">Select system</option>' : ""}${choices}</select></label><div class="cartridge"></div><label><input required type="checkbox" name="authorized"> I have permission to download this release.</label><button class="primary">Approve for automatic matching</button></form></details>` : `<p class="hint">${reason}</p>`}</div>`,
      )
      .join("") || "<p>No eligible candidates cached.</p>"
  }`
      : ""
  }</div>`;
+  document.querySelectorAll("#review .approval").forEach(form => bindCartridge(form, j));
   if (!$("dialog").open) $("dialog").showModal();
 }
 function settings() {
@@ -138,7 +165,7 @@ function settings() {
     `<div class="card pad"><h2>${title}</h2><p>${desc}</p><div class="grid">${fields}</div></div>`;
   $("#content").innerHTML =
     `${state.config.MODE !== "preview" ? button("Switch to preview now", "preview") : ""}<form id="settings"><div class="hint">${state.live ? "Live delivery is available. Saving a live mode starts automatic matching." : "Preview only. Searches send waiting titles to allowed indexers. No downloads or deliveries."}</div>
- ${panel("RetroHarbor", "Use the web origin without /api/v1. A read token works in preview.", field("RH_URL", "HTTPS origin", "https://games.example.org", "url") + field("RH_TOKEN", "API token", "", "password"))}
+ ${panel("RetroHarbor", "Use the web origin without /api/v1. A read token works in preview. " + state.datFiles + " local DAT files contain supported cartridge checksums.", field("RH_URL", "HTTPS origin", "https://games.example.org", "url") + field("RH_TOKEN", "API token", "", "password"))}
  ${panel("Prowlarr", "Only torrent results from these indexers can match.", field("PROWLARR_URL", "Server URL", "http://prowlarr:9696", "url") + field("PROWLARR_KEY", "API key", "", "password") + field("INDEXER_IDS", "Allowed indexer IDs", "1,2"))}
  ${panel("RDTClient", "Optional in preview. Use a dedicated completed directory and the cartarr category.", field("RDT_URL", "Server URL", "http://rdtclient:6500", "url") + field("REMOTE_ROOT", "Remote download root") + field("RDT_USER", "Username") + field("RDT_PASSWORD", "Password", "", "password"))}
  ${panel("Automation", "Intervals are in seconds. Live modes require ENABLE_LIVE=true on the host.", field("POLL_SECONDS", "Sync interval", "", "number") + field("SEARCH_SECONDS", "Search interval per title", "", "number") + `<label>Delivery mode<select name="MODE">${(state.live ? ["preview", "folder", "upload"] : ["preview"]).map((m) => `<option ${state.config.MODE === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>`)}

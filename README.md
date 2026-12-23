@@ -26,7 +26,7 @@ Open http://127.0.0.1:7879 and sign in as **admin** with UI_PASSWORD. Keep the c
 
 1. In **Settings**, enter the exact HTTPS origin of RetroHarbor without /api/v1, a read token, the Prowlarr address and API key, and comma-separated torrent indexer IDs. Use addresses reachable from the container. Prefer HTTPS. Plain HTTP exposes credentials on the network. For private CAs mount a PEM trust bundle read-only and set SSL_CERT_FILE to its container path.
 2. **Test connections** reads collections, wants and configured indexers. **Save & sync** starts polling. Preview sends waiting titles to allowed indexers and stores local results. It skips RDTClient and all delivery. Defaults are five minutes per sync and six hours per search, up to 20 automatic searches per poll.
-3. Open **Wanted → Releases**. Search by an alternate title, block unwanted hashes, or approve a candidate. Verify redistribution rights, the 40-digit v1 BTIH and the SHA-256 of the **uncompressed cartridge** independently with the developer. Select the exact system. An indexer listing cannot establish permission.
+3. Open **Wanted → Releases**. Search by an alternate title, block unwanted hashes, or approve a candidate. Verify redistribution rights and the 40-digit v1 BTIH with the developer. Select the system and matching DAT edition, or enter the developer’s SHA-256 of the **uncompressed cartridge**. An indexer listing cannot establish permission.
 4. In live mode the next sync can automatically submit matching releases. Only a waiting IGDB ID, approved system and exact torrent hash qualify. URL-only, tracker-dependent and v2-only torrents are unsupported. RDTClient may send the hash to a third party.
 5. Use **Queue** for progress and inbox status. **History** shows the last 200 changes from a 5,000-event log. Only arrived or sent confirms a want. A held item needs attention in RetroHarbor.
 
@@ -61,3 +61,9 @@ node --check ui.js
 The tests use synthetic bytes and a loopback TLS fixture. Pull requests run tests, a preview smoke test and a multi-platform build. Pushes to main and v-prefixed tags publish linux/amd64 and linux/arm64 images to ghcr.io/dvanwinkle/cartarr with the branch or tag and sha-<full commit>. No deployment runs.
 
 [GNU GPL version 3](LICENSE)
+
+### Local DAT verification
+
+Optionally add `- /path/to/.retroharbor/dats:/dats:ro` under the Cartarr service’s volumes in Compose or Portainer. Mount only trusted XML .dat files. Cartarr scans that directory on sync and checks it again when you approve. Settings shows the number of usable files.
+
+For supported systems Cartarr matches the wanted title against game and machine names in Logiqx catalogs, ignoring case, punctuation and trailing parenthetical edition tags in catalog names. A single match is preselected. For several matches choose the exact edition, including region, revision and header format. If the catalog lacks a matching SHA-256 or the title differs, supply the developer’s checksum manually. Approval pins that checksum even if the catalog later changes. Catalog entries never authorize or start downloads on their own.

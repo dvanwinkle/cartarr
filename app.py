@@ -12,6 +12,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from dats import Catalog
 from services import Harbor, Prowlarr, RDT, Problem
 from worker import Ledger, Worker, FORMATS, error, release_rules, validate_rules
 
@@ -101,6 +102,7 @@ def clients(cfg):
 class Controller:
     def __init__(self, store):
         self.store = store
+        self.catalog = Catalog()
         self.db = store.db
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)"
@@ -145,12 +147,25 @@ class Controller:
         history = self.db.execute(
             "SELECT * FROM events ORDER BY rowid DESC LIMIT 200"
         ).fetchall()
+        jobs = list(self.store.all().values())
+        for job in jobs:
+            if (
+                job["state"] == "waiting"
+                and not job["removed"]
+                and job["phase"] == "search"
+            ):
+                job["datMatches"] = {
+                    system: self.catalog.matches(job, system)
+                    for system in job["systems"]
+                    if system in FORMATS
+                }
         self.snapshot = dict(
             config={k: self.cfg[k] for k in DEFAULTS},
             managed=list(self.managed),
             stored=[k for k in SECRETS if self.cfg[k]],
             live=self.live,
-            jobs=list(self.store.all().values()),
+            jobs=jobs,
+            datFiles=sum(bool(records) for _, records in self.catalog.cache.values()),
             events=history,
             status=self.status,
             last=self.last,
@@ -161,6 +176,7 @@ class Controller:
         )
 
     def poll(self):
+        self.catalog.refresh()
         self.due = time.time() + 300
         if not self.cfg["RH_URL"]:
             self.status = "Ready for setup"
@@ -307,10 +323,22 @@ class Controller:
                             and data.get("authorized") is True,
                             "Confirm authorization and system",
                         )
+                        sha = data.get("sha256", "").lower().strip()
+                        if data.get("dat"):
+                            self.catalog.refresh()
+                            matches = self.catalog.matches(j, data["system"])
+                            require(
+                                not sha
+                                and any(
+                                    row["sha256"] == data["dat"] for row in matches
+                                ),
+                                "DAT selection changed. Refresh and choose the cartridge again.",
+                            )
+                            sha = data["dat"]
                         rule = dict(
                             btih=digest,
                             system=data["system"],
-                            sha256=data["sha256"].lower().strip(),
+                            sha256=sha,
                         )
                         require(
                             re.fullmatch("[0-9a-f]{64}", rule["sha256"]),

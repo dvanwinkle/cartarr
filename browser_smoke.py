@@ -1,6 +1,8 @@
 from playwright.sync_api import sync_playwright
 from wsgiref.simple_server import make_server
 import threading, os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from app import Controller, application
 from worker import Ledger
@@ -9,7 +11,8 @@ from test_cartarr import HASH, WANT, RULE
 
 def run():
     with (
-        patch.dict(os.environ, {}, clear=True),
+        TemporaryDirectory() as folder,
+        patch.dict(os.environ, {"DATS": folder}, clear=True),
         patch("app.Harbor") as rh,
         patch("app.Prowlarr") as index,
     ):
@@ -32,6 +35,15 @@ def run():
         index.return_value.search.return_value = [
             dict(hash=HASH, indexer=1, title="<script>Moon</script>")
         ]
+        for system, ext, regions in [
+            ("N64", "z64", ["USA"]),
+            ("NES", "nes", ["USA", "Europe"]),
+        ]:
+            records = "".join(
+                f'<game name="Moon ({region})"><rom name="Moon ({region}).{ext}" sha256="{str(i) * 64}"/></game>'
+                for i, region in enumerate(regions, 1)
+            )
+            Path(folder, system + ".dat").write_text(f"<datafile>{records}</datafile>")
         c = Controller(Ledger(":memory:"))
         c.view()
         srv = make_server("127.0.0.1", 0, application(c, "local-example"))
@@ -76,13 +88,20 @@ with sync_playwright() as p:
         "Nintendo Entertainment System",
         "Super Nintendo Entertainment System",
     ]
+    page.select_option("[name=system]", index=1)
+    assert page.input_value("[name=dat]") == ""
+    assert page.locator("[name=dat] option").count() == 3
+    page.select_option("[name=system]", index=2)
+    page.fill("[name=sha256]", RULE["sha256"])
+    assert not page.locator("[name=dat]").count()
     page.click("[data-op=close]")
     page.click('[data-id="7"]')
     page.click("#search button")
     page.get_by_text("Updated • Moon", exact=True).wait_for()
     page.click("summary")
     assert page.input_value("[name=system]") == "Nintendo 64"
-    page.fill("[name=sha256]", RULE["sha256"])
+    assert page.input_value("[name=dat]") == "1" * 64
+    assert not page.locator("[name=sha256]").count()
     page.check("[name=authorized]")
     page.click(".approval button")
     page.wait_for_selector("#review .hint")
