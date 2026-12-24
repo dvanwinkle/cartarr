@@ -24,11 +24,13 @@ jobs:
           if [ "${{ matrix.python }}" = "3.12" ]; then
             pip install playwright==1.66.1
             python browser_smoke.py
+            CARTARR_SMOKE_LOCAL=1 python browser_smoke.py
           fi
           cp .env.example .env
           export UI_PASSWORD=synthetic-test-password
           docker compose config -q
           docker compose -f portainer.yaml config -q
+          CARTARR_IMAGE=cartarr:test docker stack config -c portainer.archive.yaml > /dev/null
   image:
     needs: test
     runs-on: ubuntu-latest

@@ -1,0 +1,31 @@
+{
+  "sources": [
+    {
+      "id": "family",
+      "enabled": true,
+      "dryRun": true,
+      "root": "/archive",
+      "marker": ".cartarr-source",
+      "folders": {
+        "Nintendo - Game Boy Advance": "gba"
+      },
+      "priority": 10,
+      "regions": ["USA", "World", "Europe"],
+      "language": "En"
+    }
+  ],
+  "systems": {
+    "Game Boy Advance": "gba"
+  },
+  "allowWants": [],
+  "externalFallback": false,
+  "scanSeconds": 21600,
+  "staging": "/delivery/staging",
+  "inbox": "/delivery/inbox",
+  "limits": {
+    "members": 16,
+    "bytes": 536870912,
+    "ratio": 200,
+    "reserve": 268435456
+  }
+}

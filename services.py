@@ -2,6 +2,7 @@
 
 import http.cookiejar
 import json
+import os
 import re
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit, parse_qs
@@ -50,6 +51,10 @@ class Client:
         if isinstance(data, dict):
             data = urlencode(data).encode()
             mime = "application/x-www-form-urlencoded"
+        if hasattr(data, "fileno"):
+            headers["Content-Length"] = str(
+                os.fstat(data.fileno()).st_size - data.tell()
+            )
         if mime:
             headers["Content-Type"] = mime
         try:
@@ -124,6 +129,12 @@ class Harbor(Client):
         ):
             raise Problem("Invalid want list")
         return rows
+
+    def systems(self):
+        return self.call("/api/v1/find/systems")["systems"]
+
+    def check(self):
+        return self.call("/api/v1/inbox/check", b"", plain=True)
 
     def inbox(self):
         return self.call("/api/v1/inbox")

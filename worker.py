@@ -211,9 +211,12 @@ class Worker:
             if "approved" in self.cfg
             else release_rules(self.cfg["RULES"])
         )
+        self.local = self.cfg.get("archives")
         self.remaining = 20
         self.rh.preflight()
         wants = self.rh.wants()
+        if self.local:
+            self.local.prepare(self.rh)
         existing = self.store.all()
         current = {w["id"]: w for w in wants}
         if len(current) != len(wants):
@@ -234,10 +237,26 @@ class Worker:
                 or job.get("state") in ("arrived", "sent")
                 and want["state"] == "waiting"
             ):
-                job.update(matches=[], next=0, paused=True)
+                if (
+                    self.local
+                    and job["phase"] in ("search", "local")
+                    and want["state"] == "waiting"
+                ):
+                    job.update(
+                        generation=job.get("generation", 1) + 1,
+                        phase="search",
+                        matches=[],
+                        next=0,
+                        retryAt=0,
+                    )
+                    for field in ("local", "filename", "incident"):
+                        job.pop(field, None)
+                else:
+                    job.update(matches=[], next=0, paused=True)
             job.update(
                 removed=False,
                 year=want.get("year"),
+                collection=want.get("collection"),
                 detail=want.get("detail"),
                 name=want["name"],
                 systems=want["systems"],
@@ -284,6 +303,15 @@ class Worker:
                 if job["phase"] == "publishing"
                 else "Awaiting RetroHarbor"
             )
+        if job["phase"] == "local" and not self.local:
+            return "Local delivery • restore archive configuration"
+        if job["phase"] in ("search", "local"):
+            if self.local:
+                result = self.local.step(self.rh, job, self.cfg["MODE"])
+                if result is not None:
+                    return result
+            if self.index is None:
+                return "No archive configured • add a local source"
         if rule and rule["system"] not in job["systems"]:
             return "System mismatch • review rule"
         if job["phase"] == "search":
@@ -307,6 +335,8 @@ class Worker:
             return "Rule changed • paused"
         if self.cfg["MODE"] == "preview":
             return "Preview • no writes"
+        if not self.rdt:
+            return "Existing transfer • reconnect RDTClient"
         self.rdt.login()
         row = self.rdt.lookup(rule["btih"])
         if not row:

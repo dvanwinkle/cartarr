@@ -7,12 +7,14 @@ import json
 import os
 from pathlib import Path
 import queue
+import random
 import re
 import threading
 import time
 from urllib.parse import urlsplit
 
 from dats import Catalog
+from local import Archives
 from services import Harbor, Prowlarr, RDT, Problem
 from worker import Ledger, Worker, FORMATS, error, release_rules, validate_rules
 
@@ -23,7 +25,7 @@ DEFAULTS = dict(
     RDT_URL="",
     RDT_USER="",
     REMOTE_ROOT="/data/downloads",
-    POLL_SECONDS="300",
+    POLL_SECONDS="60",
     SEARCH_SECONDS="21600",
     MODE="preview",
 )
@@ -54,16 +56,18 @@ def clients(cfg):
         "Enter the HTTPS RetroHarbor origin and token",
     )
     rh = Harbor(cfg["RH_URL"], cfg["RH_TOKEN"])
-    require(
-        cfg["PROWLARR_KEY"]
-        and re.fullmatch(r"[1-9]\d*(,[1-9]\d*)*", cfg["INDEXER_IDS"]),
-        "Enter the Prowlarr key and comma-separated indexer IDs",
-    )
-    index = Prowlarr(
-        cfg["PROWLARR_URL"],
-        cfg["PROWLARR_KEY"],
-        list(map(int, cfg["INDEXER_IDS"].split(","))),
-    )
+    index = None
+    if cfg["PROWLARR_URL"]:
+        require(
+            cfg["PROWLARR_KEY"]
+            and re.fullmatch(r"[1-9]\d*(,[1-9]\d*)*", cfg["INDEXER_IDS"]),
+            "Enter the Prowlarr key and comma-separated indexer IDs",
+        )
+        index = Prowlarr(
+            cfg["PROWLARR_URL"],
+            cfg["PROWLARR_KEY"],
+            list(map(int, cfg["INDEXER_IDS"].split(","))),
+        )
     require(
         15 <= int(cfg["POLL_SECONDS"]) <= 86400
         and 60 <= int(cfg["SEARCH_SECONDS"]) <= 604800,
@@ -73,7 +77,7 @@ def clients(cfg):
     if cfg["RDT_URL"]:
         RDT(cfg["RDT_URL"], cfg["RDT_USER"], cfg["RDT_PASSWORD"])
     rdt = None
-    if cfg["MODE"] != "preview":
+    if cfg["MODE"] != "preview" and index:
         require(
             cfg["RDT_USER"]
             and cfg["RDT_PASSWORD"]
@@ -104,14 +108,33 @@ class Controller:
         self.store = store
         self.catalog = Catalog()
         self.db = store.db
+        self.archives = None
+        self.sync_errors = 0
+        self.scan_cancel = threading.Event()
+        config_path = os.getenv("ARCHIVE_CONFIG")
+        inline = os.getenv("ARCHIVE_JSON")
+        require(not (inline and config_path), "Set only one archive configuration")
+        if config_path or inline:
+            self.db.execute("PRAGMA temp_store=MEMORY")
+            config = json.loads(inline or Path(config_path).read_text())
+            state_path = self.db.execute("PRAGMA database_list").fetchone()[2]
+            self.archives = Archives(self.db, config, state_path, self.catalog)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)"
         )
         saved = {k: json.loads(v) for k, v in self.db.execute("SELECT * FROM settings")}
+        if self.archives:
+            self.save("archiveConfigured", True)
+        elif saved.get("archiveConfigured"):
+            # A lost configuration must not silently enable legacy external acquisition.
+            state_path = self.db.execute("PRAGMA database_list").fetchone()[2]
+            self.archives = Archives(self.db, {"sources": []}, state_path, self.catalog)
         self.live = os.getenv("ENABLE_LIVE") == "true"
         self.cfg = {k: os.getenv(k, v) for k, v in DEFAULTS.items()}
         self.cfg.update({k: secret(k) for k in SECRETS})
         self.cfg.update(saved.get("config", {}))
+        if self.archives and not self.archives.inventory.enabled:
+            self.cfg["MODE"] = "preview"
         self.managed = {k for k in SECRETS if os.getenv(k + "_FILE")}
         for key in self.managed:
             self.cfg[key] = secret(key)
@@ -119,6 +142,12 @@ class Controller:
             DOWNLOADS=os.getenv("DOWNLOADS", "/downloads"),
             INBOX=os.getenv("INBOX", "/inbox"),
         )
+        if (
+            self.archives
+            and self.archives.automatic_inbox
+            and self.cfg["MODE"] == "upload"
+        ):
+            self.cfg["MODE"] = "folder"
         if not self.live:
             self.cfg["MODE"] = "preview"
         self.rules = saved.get("rules", {})
@@ -161,6 +190,9 @@ class Controller:
                 }
         self.snapshot = dict(
             config={k: self.cfg[k] for k in DEFAULTS},
+            archives=self.archives.inventory.report() if self.archives else [],
+            folderOnly=bool(self.archives and self.archives.automatic_inbox),
+            localOnly=bool(self.archives or not self.cfg["PROWLARR_URL"]),
             managed=list(self.managed),
             stored=[k for k in SECRETS if self.cfg[k]],
             live=self.live,
@@ -175,8 +207,24 @@ class Controller:
             busy=self.busy,
         )
 
-    def poll(self):
+    def connections(self, cfg):
+        if (
+            self.archives
+            and not self.archives.fallback
+            and not any(
+                j["phase"] in ("submitting", "queued", "tracking")
+                and j["state"] == "waiting"
+                for j in self.store.all().values()
+            )
+        ):
+            cfg = dict(cfg, PROWLARR_URL="", RDT_URL="")
+        return clients(cfg)
+
+    def poll(self, force=False, accept=None):
         self.catalog.refresh()
+        if self.archives:
+            self.scan_cancel.clear()
+            self.archives.inventory.refresh(force, accept, self.scan_cancel.is_set)
         self.due = time.time() + 300
         if not self.cfg["RH_URL"]:
             self.status = "Ready for setup"
@@ -184,12 +232,14 @@ class Controller:
         try:
             Worker(
                 self.store,
-                *clients(self.cfg),
-                dict(self.cfg, approved=self.approvals()),
+                *self.connections(self.cfg),
+                dict(self.cfg, approved=self.approvals(), archives=self.archives),
             ).tick()
             self.last = int(time.time())
+            self.sync_errors = 0
             self.status = "Synced"
         except Exception as exc:
+            self.sync_errors = min(5, self.sync_errors + 1)
             self.status = "Sync failed • " + error(exc)
         self.due = time.time() + max(
             15,
@@ -197,6 +247,11 @@ class Controller:
             if self.cfg["POLL_SECONDS"].isdecimal()
             else 300,
         )
+
+        if self.archives or not self.cfg["PROWLARR_URL"]:
+            self.due = time.time() + min(
+                3600, (self.due - time.time()) * 2**self.sync_errors
+            ) * random.uniform(0.9, 1.1)
 
     def configure(self, data, test):
         values = data["config"]
@@ -216,21 +271,28 @@ class Controller:
             if values.get(key):
                 cfg[key] = values[key]
         require(self.live or cfg["MODE"] == "preview", "Live actions disabled")
+        if self.archives and self.archives.automatic_inbox:
+            require(cfg["MODE"] != "upload", "Automatic inbox requires folder mode")
         if self.store.all():
             require(
                 cfg["RH_URL"] == self.cfg["RH_URL"],
                 "Use a new state volume for a different RetroHarbor instance",
             )
-            if any(j["phase"] != "search" for j in self.store.all().values()):
+            if any(
+                j["phase"] not in ("search", "local") for j in self.store.all().values()
+            ):
                 require(
                     all(cfg[k] == self.cfg[k] for k in ["RDT_URL", "REMOTE_ROOT"]),
                     "Download paths and provider locked by existing receipts",
                 )
-        rh, index, rdt = clients(cfg)
+        rh, index, rdt = self.connections(cfg)
         rh.preflight()
         rh.wants()
-        ids = {r["id"] for r in index.call("/api/v1/indexer")}
-        require(set(index.ids) <= ids, "Unknown Prowlarr indexer ID")
+        if index and (not self.archives or self.archives.fallback):
+            ids = {r["id"] for r in index.call("/api/v1/indexer")}
+            require(set(index.ids) <= ids, "Unknown Prowlarr indexer ID")
+        if self.archives and cfg["MODE"] == "upload":
+            require(rh.inbox()["writable"] is True, "RetroHarbor inbox is read-only")
         if rdt:
             rdt.login()
             if cfg["MODE"] == "upload":
@@ -238,9 +300,7 @@ class Controller:
                     rh.inbox()["writable"] is True, "RetroHarbor inbox is read-only"
                 )
         if test:
-            return "Connections verified • " + (
-                "including RDTClient" if rdt else "preview skips RDTClient"
-            )
+            return "Connections verified" + (" • including RDTClient" if rdt else "")
         self.save(
             "config",
             {k: cfg[k] for k in (*DEFAULTS, *SECRETS) if k not in self.managed},
@@ -264,6 +324,13 @@ class Controller:
                 },
             )
             return "Preview enabled • existing provider transfers continue"
+        if op in ("rescan", "forceScan", "acceptDrop"):
+            require(self.archives, "Configure a source first")
+            self.archives.inventory.next.clear()
+            self.poll(
+                op == "forceScan", data.get("hash") if op == "acceptDrop" else None
+            )
+            return "Scan finished • check source status"
         if op == "sync":
             self.poll()
             return self.status
@@ -273,6 +340,19 @@ class Controller:
             not j.get("removed") and j["state"] == "waiting",
             "Want is no longer waiting",
         )
+        if op == "retryLocal":
+            require(self.archives and j.get("retryLocal"), "No retryable local job")
+            self.archives.retry(j)
+            self.store.save(j, "Paused • fix source and resume")
+            return "Paused • fix source and resume"
+        if op in ("choose", "remember", "skip", "forget"):
+            require(
+                self.archives and j["phase"] == "search", "Local review unavailable"
+            )
+            self.archives.choice(j, op, data.get("hash"))
+            self.store.save(j, "Local decision • " + op)
+            self.poll()
+            return "Local selection updated"
         if op in ("pause", "resume"):
             j.update(paused=op == "pause", retryAt=0)
         elif op == "recheck":
@@ -282,12 +362,18 @@ class Controller:
             return self.status
         else:
             require(j["phase"] == "search", "Release locked after submission")
+            if self.archives and op in ("search", "approve"):
+                require(
+                    self.archives.fallback_ok(j, self.cfg["MODE"]),
+                    "External search requires a healthy, confirmed local miss",
+                )
             if op == "search":
                 rh, index, _ = clients(self.cfg)
                 require(
                     any(w["id"] == key and w["state"] == "waiting" for w in rh.wants()),
                     "Refresh wants first",
                 )
+                require(index, "No external indexer configured")
                 query = data["query"].strip() or j["name"]
                 j.update(
                     matches=index.search(query)[:100],
@@ -427,6 +513,9 @@ def application(controller, password):
                 data = json.loads(env["wsgi.input"].read(size))
                 if not isinstance(data, dict) or not data.get("action"):
                     raise ValueError
+                if data["action"] == "cancelScan" and controller.archives:
+                    controller.scan_cancel.set()
+                    return reply(b'{"canceled":true}', "202 Accepted")
                 if controller.busy:
                     raise queue.Full
                 previous = controller.completed

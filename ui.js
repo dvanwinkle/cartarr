@@ -7,6 +7,7 @@ const icons = {
   Wanted: "M5 3h14v18l-7-5-7 5z",
   Queue: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   History: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2",
+  Archives: "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
   Settings: "M3 7h6m4 0h8M3 17h10m4 0h4M9 4h4v6H9zM13 14h4v6h-4z",
 };
 let state,
@@ -33,6 +34,29 @@ function navigate(name) {
   $("dialog").close();
   draw();
 }
+function archiveView() {
+  const cards = state.archives.map(s => `<article class="card pad archive">
+    <div class="pair"><h2>${esc(s.id)}</h2><span class="tag ${s.status==="Healthy"?"good":"warn"}">${esc(s.status)}</span></div>
+    <p>${s.dryRun || state.config.MODE==="preview" ? "Dry run" : "Live for allowed wants"} · Last complete scan ${s.last ? date(s.last)+" ("+s.seconds+"s)" : "pending"}</p>
+    <div class="pair">${Object.entries(s.counts).map(([code,count])=>`<b>${esc(code.toUpperCase())} · ${count}</b>`).join("")}</div>
+    ${s.totalIssues ? `<details><summary>${s.totalIssues} issues · first 50</summary>${s.issues.map(([name,why])=>`<p><code>${esc(name)}</code> · ${esc(why)}</p>`).join("")}</details>` : ""}
+    ${s.status.startsWith("Large drop") ? button("Accept smaller inventory","acceptDrop","",s.id):""}
+  </article>`).join("");
+  $("#content").innerHTML = cards ? `<div class="pair">${button("Rescan","rescan","","","primary")} ${button("Force refresh","forceScan")} <button id="cancelScan">Cancel scan</button></div>${cards}<p>Open a waiting title in Wanted to review ranked cartridges.</p>` :
+    '<div class="card pad"><h2>No local sources</h2><p>Mount your archive read-only and set ARCHIVE_CONFIG to the path of your source configuration. See docs/ARCHIVES.md.</p></div>';
+}
+function localReview(j) {
+  const a=j.local;
+  if (!a || !waiting(j) || j.phase!=="search") return "";
+  return `<section class="archive"><h2>Local archive · ${esc(a.status)}</h2>
+    <p>${esc(a.reason)}</p>
+    ${a.choices.map(c=>`<div class="card pad"><b>${esc(c.system.toUpperCase())} · ${esc(c.source)}</b>
+      ${a.pick?.fingerprint===c.fingerprint ? '<span class="tag good">Selected</span>' : ""}
+      <p><code>${esc(c.path)}</code></p><p>${esc(c.reason)}</p>
+      ${c.issue ? "" : `<div class="pair">${button("Choose once","choose","",c.fingerprint)}${button("Remember","remember","",c.fingerprint)}</div>`}
+      </div>`).join("")}
+    <div class="pair">${a.selection!=null ? button("Clear decision","forget") : ""}${button("Skip request","skip")}</div></section>`;
+}
 function draw() {
   $("nav").innerHTML = Object.entries(icons)
     .map(
@@ -49,6 +73,7 @@ function draw() {
         ? " · " + new Date(state.last * 1000).toLocaleTimeString()
         : "");
   $("#sync").hidden = page === "Settings";
+  if (page === "Archives") return archiveView();
   if (page === "Settings") {
     settings();
     return;
@@ -90,7 +115,7 @@ function rows() {
             (j) =>
               `<div class="row"><div class="title"><span class="mark">${esc(j.name.slice(0, 2).toUpperCase())}</span><div><b>${esc(j.name)}</b><div class="sub">#${j.id} · ${esc(j.systems.join(", "))}</div></div></div>
  <div class="state"><span class="tag ${done(j) ? "good" : j.paused || j.failures ? "warn" : ""}">${esc(done(j) ? j.state : j.paused ? "Paused" : j.phase === "search" ? (j.approved ? "Approved" : "Review") : j.phase)}</span><div class="sub">${esc(j.note)}</div>${active(j) && j.progress != null ? `<progress max="1" value="${Number(j.progress)}"></progress>` : ""}</div>
- ${button(waiting(j) && j.phase === "search" ? "Releases (" + (j.matches || []).length + ")" : "Details", "open", j.id)}</div>`,
+ ${button(waiting(j) && j.phase === "search" ? j.local ? "Review archive" : "Releases (" + (j.matches || []).length + ")" : "Details", "open", j.id)}</div>`,
           );
   $("#rows").innerHTML =
     list.join("") ||
@@ -136,9 +161,11 @@ function review() {
     `<div class="bar"><h2>${esc(j.name)} · #${j.id}</h2>${button("Close", "close")}</div>
  <div class="pad"><b>${esc(j.note)}</b><p>${esc(j.detail)} ${esc(j.incident)}</p>${esc(j.filename)}
  ${waiting(j) ? `<div class="pair">${button(j.paused ? "Resume" : "Pause", j.paused ? "resume" : "pause")}${button("Recheck", "recheck")}</div>` : ""}
+ ${j.retryLocal && waiting(j) ? button("Reset failed extraction and pause","retryLocal") : ""}
+ ${localReview(j)}
  ${j.approved ? `<div class="hint">Approved · ${esc(j.approved.system)}<br><code>${esc(j.approved.btih)}</code><br>${can ? button("Revoke", "revoke") : ""}</div>` : ""}
  ${
-   can
+   can && (!state.localOnly || j.local?.fallback)
      ? `<form id="search" class="pair"><input name="query" aria-label="Release query" maxlength="150" value="${esc(j.query || j.name)}"><button class="primary">Search</button></form>
  <p>Only approve developer-authorized homebrew. Verify the torrent hash and choose the matching cartridge edition. A DAT match does not grant permission.</p>
  ${blocked.map((h) => `<div class="pair"><code>${esc(h)}</code>${button("Unblock", "unblock", "", h)}</div>`).join("")}
@@ -164,11 +191,11 @@ function settings() {
   const panel = (title, desc, fields) =>
     `<div class="card pad"><h2>${title}</h2><p>${desc}</p><div class="grid">${fields}</div></div>`;
   $("#content").innerHTML =
-    `${state.config.MODE !== "preview" ? button("Switch to preview now", "preview") : ""}<form id="settings"><div class="hint">${state.live ? "Live delivery is available. Saving a live mode starts automatic matching." : "Preview only. Searches send waiting titles to allowed indexers. No downloads or deliveries."}</div>
+    `${state.config.MODE !== "preview" ? button("Switch to preview now", "preview") : ""}<form id="settings"><div class="hint">${state.live ? "Live delivery is available. Saving a live mode starts automatic matching." : "Preview only. Local scans never deliver files. External searches share titles with configured indexers."}</div>
  ${panel("RetroHarbor", "Use the web origin without /api/v1. A read token works in preview. " + state.datFiles + " local DAT files contain supported cartridge checksums.", field("RH_URL", "HTTPS origin", "https://games.example.org", "url") + field("RH_TOKEN", "API token", "", "password"))}
- ${panel("Prowlarr", "Only torrent results from these indexers can match.", field("PROWLARR_URL", "Server URL", "http://prowlarr:9696", "url") + field("PROWLARR_KEY", "API key", "", "password") + field("INDEXER_IDS", "Allowed indexer IDs", "1,2"))}
+ ${panel("Prowlarr", "Optional. Local fallback also requires explicit host configuration.", field("PROWLARR_URL", "Server URL", "http://prowlarr:9696", "url") + field("PROWLARR_KEY", "API key", "", "password") + field("INDEXER_IDS", "Allowed indexer IDs", "1,2"))}
  ${panel("RDTClient", "Optional in preview. Use a dedicated completed directory and the cartarr category.", field("RDT_URL", "Server URL", "http://rdtclient:6500", "url") + field("REMOTE_ROOT", "Remote download root") + field("RDT_USER", "Username") + field("RDT_PASSWORD", "Password", "", "password"))}
- ${panel("Automation", "Intervals are in seconds. Live modes require ENABLE_LIVE=true on the host.", field("POLL_SECONDS", "Sync interval", "", "number") + field("SEARCH_SECONDS", "Search interval per title", "", "number") + `<label>Delivery mode<select name="MODE">${(state.live ? ["preview", "folder", "upload"] : ["preview"]).map((m) => `<option ${state.config.MODE === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>`)}
+ ${panel("Automation", "Intervals are in seconds. Live modes require ENABLE_LIVE=true on the host.", field("POLL_SECONDS", "Sync interval", "", "number") + field("SEARCH_SECONDS", "Search interval per title", "", "number") + `<label>Delivery mode<select name="MODE">${(state.live ? (state.folderOnly ? ["preview","folder"] : ["preview", "folder", "upload"]) : ["preview"]).map((m) => `<option ${state.config.MODE === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>`)}
  <div class="pair"><button value="test">Test connections</button><button class="primary" value="save">Save & sync</button></div></form>`;
 }
 async function refresh(force = false) {
@@ -235,6 +262,12 @@ document.onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   const { op, id, hash, filter: f, page: p } = b.dataset;
+  if (b.id==="cancelScan") {
+    fetch("/action",{method:"POST",headers:{"Content-Type":"application/json","X-Cartarr":"1"},body:JSON.stringify({action:"cancelScan"})}).then(()=>$("#notice").textContent="Cancellation requested");
+    return;
+  }
+  if (op==="acceptDrop" && !confirm("Replace the saved inventory with the smaller scan after checking the mount?")) return;
+  if (["choose","remember","forget"].includes(op) && state.config.MODE!=="preview" && !confirm("Changing this decision can immediately import an allowed cartridge. Continue?")) return;
   if (p) navigate(p);
   else if (f) {
     filter = f;

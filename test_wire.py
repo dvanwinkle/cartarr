@@ -1,20 +1,23 @@
 """Local TLS round trip through the actual adapters and scheduler."""
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import shutil
 import ssl
 import subprocess
 import tempfile
-from threading import Thread
 import unittest
+import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from dats import Catalog
+from local import Archives
+from services import RDT, Harbor, Prowlarr
 from test_cartarr import HASH, ROM, RULE, WANT
-from services import Harbor, Prowlarr, RDT
 from worker import Ledger, Worker
 
 
@@ -73,6 +76,12 @@ class Fake(BaseHTTPRequestHandler):
                     if self.server.added
                     else []
                 )
+        elif path == "/api/v1/find/systems":
+            out = {"systems": [{"folder": "gb", "name": "Game Boy"}]}
+        elif path == "/api/v1/inbox/check":
+            if self.command != "POST":
+                return self.send_error(405)
+            out = {"items": []}
         elif path == "/api/v1/inbox":
             out = dict(items=[], writable=True)
         elif path == "/api/v1/inbox/upload":
@@ -151,6 +160,49 @@ class Wire(unittest.TestCase):
                     self.assertEqual(server.upload, ROM)
                     for endpoint in ("/api/v2/torrents/add", "/api/v1/inbox/upload"):
                         self.assertEqual(server.calls.count(endpoint), 1)
+                    server.upload = None
+                    server.calls.clear()
+                    root = root.resolve()
+                    (root / "source" / "GB").mkdir(parents=True)
+                    (root / "stage").mkdir()
+                    with zipfile.ZipFile(
+                        root / "source" / "GB" / "Moon (USA).zip", "w"
+                    ) as archive:
+                        archive.writestr("Moon (USA).gb", ROM)
+                    with tempfile.TemporaryDirectory() as dbdir:
+                        local_store = Ledger(Path(dbdir) / "test.sqlite")
+                        self.addCleanup(local_store.db.close)
+                        local = Archives(
+                            local_store.db,
+                            dict(
+                                sources=[
+                                    dict(
+                                        id="home",
+                                        root=str(root / "source"),
+                                        folders={"GB": "gb"},
+                                        dryRun=False,
+                                    )
+                                ],
+                                staging=str(root / "stage"),
+                                allowWants=[7],
+                            ),
+                            None,
+                            Catalog(),
+                        )
+                        local.inventory.refresh()
+                        local_worker = Worker(
+                            local_store,
+                            Harbor(url, "test"),
+                            None,
+                            None,
+                            dict(MODE="upload", archives=local, approved={}),
+                        )
+                        local_worker.tick()
+                        local_worker.tick()
+                        self.assertEqual(server.upload, ROM)
+                        self.assertEqual(server.calls.count("/api/v1/inbox/check"), 1)
+                        self.assertEqual(server.calls.count("/api/v1/inbox/upload"), 1)
+                        self.assertIn("Confirmed", local_store.all()[7]["note"])
                 finally:
                     store.db.close()
                     server.shutdown()

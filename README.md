@@ -2,13 +2,17 @@
 
 [![Test and publish](https://github.com/dvanwinkle/cartarr/actions/workflows/ci.yml/badge.svg)](https://github.com/dvanwinkle/cartarr/actions/workflows/ci.yml)
 
-Cartarr is a self-hosted companion to RetroHarbor for acquiring **authorized homebrew**. It watches the want list, searches allowed Prowlarr indexers, tracks approved transfers through RDTClient and verifies cartridges before inbox delivery. RetroHarbor handles filing, collections and devices.
+Cartarr is a self-hosted companion to RetroHarbor for acquiring **authorized homebrew**. It matches waiting requests against local ZIP archives and verifies cartridges before inbox delivery. Prowlarr and RDTClient are optional. RetroHarbor handles filing, collections and devices.
 
 **Alpha.** Start in preview. The integration tests use simulated services. Check your versions, mounts and permissions before enabling live actions.
 
 ![Cartarr Wanted view with synthetic games](docs/preview.png)
 
-## Start locally
+## Local ZIP archives
+
+Start with the [archive setup and recovery guide](docs/ARCHIVES.md), [source configuration](archives.example.json) and [Portainer Swarm example](portainer.archive.yaml). The first scan runs in preview. Open **Archives** for inventory and **Wanted** for ranked cartridge choices.
+
+## External provider setup
 
 For a prebuilt container see [Portainer and rollback](docs/PORTAINER.md). For a source build on Docker Compose, run these commands in a fresh clone.
 
@@ -25,7 +29,7 @@ docker compose up --build -d
 Open http://127.0.0.1:7879 and sign in as **admin** with UI_PASSWORD. Keep the console private. Basic authentication needs loopback, an SSH tunnel or a trusted HTTPS proxy. Avoid proxy request-body logging. For a remote host run `ssh -L 7879:127.0.0.1:7879 user@server`.
 
 1. In **Settings**, enter the exact HTTPS origin of RetroHarbor without /api/v1, a read token, the Prowlarr address and API key, and comma-separated torrent indexer IDs. Use addresses reachable from the container. Prefer HTTPS. Plain HTTP exposes credentials on the network. For private CAs mount a PEM trust bundle read-only and set SSL_CERT_FILE to its container path.
-2. **Test connections** reads collections, wants and configured indexers. **Save & sync** starts polling. Preview sends waiting titles to allowed indexers and stores local results. It skips RDTClient and all delivery. Defaults are five minutes per sync and six hours per search, up to 20 automatic searches per poll.
+2. **Test connections** reads collections, wants and configured indexers. **Save & sync** starts polling. Preview sends waiting titles to allowed indexers and stores local results. It skips RDTClient and all delivery. Defaults are one minute per sync and six hours per search, up to 20 automatic searches per poll.
 3. Open **Wanted → Releases**. Search by an alternate title, block unwanted hashes, or approve a candidate. Verify redistribution rights and the 40-digit v1 BTIH with the developer. Select the system and matching DAT edition, or enter the developer’s SHA-256 of the **uncompressed cartridge**. An indexer listing cannot establish permission.
 4. In live mode the next sync can automatically submit matching releases. Only a waiting IGDB ID, approved system and exact torrent hash qualify. URL-only, tracker-dependent and v2-only torrents are unsupported. RDTClient may send the hash to a third party.
 5. Use **Queue** for progress and inbox status. **History** shows the last 200 changes from a 5,000-event log. Only arrived or sent confirms a want. A held item needs attention in RetroHarbor.

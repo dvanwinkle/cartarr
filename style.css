@@ -365,3 +365,10 @@ progress {
     gap: 8px;
   }
 }
+.archive { overflow-wrap: anywhere; margin: 16px 0; }
+.archive .card { margin: 10px 0; }
+.archive summary { cursor: pointer; }
+@media (max-width: 850px) {
+  nav { flex-wrap: wrap; }
+  nav button { padding: 8px 5px; }
+}

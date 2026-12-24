@@ -1,0 +1,55 @@
+version: "3.8"
+services:
+  cartarr:
+    image: ${CARTARR_IMAGE:?set CARTARR_IMAGE to a tested build with archive support}
+    environment:
+      ARCHIVE_CONFIG: /etc/cartarr-archives.json
+      DB: /data/cartarr.sqlite
+      MODE: preview
+      ENABLE_LIVE: "false"
+      POLL_SECONDS: "60"
+      RH_URL: https://retroharbor.example.org
+      RH_TOKEN_FILE: /run/secrets/cartarr_rh_token
+      UI_PASSWORD_FILE: /run/secrets/cartarr_ui_password
+    read_only: true
+    volumes:
+      - type: bind
+        source: /replace/local/cartarr-state
+        target: /data
+      - type: bind
+        source: /replace/local/archives.json
+        target: /etc/cartarr-archives.json
+        read_only: true
+      - type: bind
+        source: /replace/authorized-archive
+        target: /archive
+        read_only: true
+      - type: bind
+        source: /replace/dedicated-delivery
+        target: /delivery
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 268435456
+    secrets:
+      - source: cartarr_rh_token
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+      - source: cartarr_ui_password
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == minibot
+      update_config:
+        order: stop-first
+        failure_action: rollback
+secrets:
+  cartarr_ui_password:
+    external: true
+  cartarr_rh_token:
+    external: true
