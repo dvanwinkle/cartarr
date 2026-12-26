@@ -1,0 +1,33 @@
+version: "3.8"
+services:
+  cartarr:
+    image: ghcr.io/dvanwinkle/cartarr@sha256:9e279b45f90f2d928823264c0a7df94130e3f95ceb5f1c32173486346d29182f
+    environment:
+      MODE: preview
+      ENABLE_LIVE: "false"
+      UI_PASSWORD_FILE: /run/secrets/cartarr_ui_password
+    secrets:
+      - source: cartarr_ui_password
+        target: cartarr_ui_password
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+    read_only: true
+    volumes:
+      - state:/config
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - "node.hostname == ${CARTARR_NODE:?set CARTARR_NODE}"
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      restart_policy:
+        condition: any
+        delay: 10s
+volumes:
+  state:
+secrets:
+  cartarr_ui_password:
+    external: true

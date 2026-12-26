@@ -20,3 +20,13 @@ Use a single replica on one Docker host with persistent local SQLite storage. Th
 ## Upgrade and rollback
 
 Stop the stack, note the current image digest and volume name, then take a protected offline backup of /config. Change CARTARR_TAG to the desired immutable build, set ENABLE_LIVE=false, redeploy with the same volume and verify History and Queue. To roll back, stop the worker and preserve the latest database. Pin the prior image and start in preview. If an older schema requires a backup, reconcile every transfer since that backup before re-enabling live actions. Never delete the state volume to retry a job. Leave library files and other clients' downloads intact.
+
+## Isolated Docker Swarm preview
+
+For a Swarm environment use [portainer.swarm.yaml](../portainer.swarm.yaml) instead of the Standalone stack. This file pins the tested multi-platform image by digest and disables live actions. It has no host ports, production mounts or service credentials.
+
+1. Create a Swarm secret named `cartarr_ui_password` with a unique password of at least 12 characters. Only the Cartarr task receives the secret.
+2. Create a stack named `cartarr` using the Swarm file. Set CARTARR_NODE to the exact hostname of an active node. Keep it fixed because the state volume is local to that node.
+3. Verify one running task, a healthy container and the expected image digest. From the task console use `python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:7879/health').status)"` to check for HTTP 200.
+4. Browser access requires a trusted internal proxy or tunnel to container port 7879. Keep the dashboard private. No proxy route is created by this file.
+5. To stop the preview, scale the service to zero and preserve its volume and secret. Before updating the image, record the prior digest and back up the stopped database. Restore the prior digest on the same node for rollback.

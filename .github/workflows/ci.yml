@@ -31,6 +31,7 @@ jobs:
           docker compose config -q
           docker compose -f portainer.yaml config -q
           CARTARR_IMAGE=cartarr:test CARTARR_NODE=node.example.org docker stack config -c portainer.archive.yaml > /dev/null
+          CARTARR_NODE=node.example.org docker stack config -c portainer.swarm.yaml > /dev/null
   image:
     needs: test
     runs-on: ubuntu-latest
