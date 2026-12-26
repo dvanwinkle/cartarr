@@ -5,8 +5,8 @@ Cartarr can fulfill waiting RetroHarbor requests from authorized ZIPs without an
 ## Start in preview
 
 1. Back up the stopped Cartarr state directory and record the previous image digest. Keep one replica and one local SQLite database. For an upgrade, retain the existing database path or bind the **same state directory** at `/data` with `DB=/data/cartarr.sqlite`. The example uses new placeholder paths. Preserve existing secrets, network restrictions, volume mappings and provider settings for outstanding transfers.
-2. Copy [archives.example.json](../archives.example.json). Change the folder name to exactly match one existing console directory. Its layout should look like `/archive/Nintendo - Game Boy Advance/Example Quest (USA).zip`, with one cartridge at the ZIP root. The optional `.cartarr-source` marker is a small text file at the archive root containing the source ID, here `family`. Prepare it outside Cartarr or omit the marker key and rely on the expected directory names. Keep the collection mounted read-only.
-3. Use [portainer.archive.yaml](../portainer.archive.yaml) for a single Swarm task pinned to minibot. Set `CARTARR_IMAGE` to a tested build containing these changes, replace the host paths and HTTPS origin, and provide the two external Swarm secrets. The example publishes no ports. Use a private proxy on an attached network targeting port 7879. Keep the dashboard behind HTTPS with the existing access restrictions. The UI username is `admin`. Set a unique password of at least 12 characters.
+2. Copy [archives.example.json](../archives.example.json). Change the folder name to exactly match one existing console directory. Its layout should look like `/archive/Nintendo - Game Boy Advance/Example Quest (USA).zip`, with one cartridge at the ZIP root. The optional `.cartarr-source` marker is a small text file at the archive root containing the source ID, here `main`. Prepare it outside Cartarr or omit the marker key and rely on the expected directory names. Keep the collection mounted read-only.
+3. Use [portainer.archive.yaml](../portainer.archive.yaml) for a single Swarm task pinned to one node. Set `CARTARR_NODE` to the exact hostname of the node that holds the bind mounts, as shown by `docker node ls`. Set `CARTARR_IMAGE` to a tested build with archive support, replace the host paths and HTTPS origin, and provide the two external Swarm secrets. The example publishes no ports. Use a private proxy on an attached network targeting port 7879. Keep the dashboard behind HTTPS and restrict who can reach it. The UI username is `admin`. Set a unique password of at least 12 characters.
 4. Mount the JSON read-only at `ARCHIVE_CONFIG`. Restart after editing it. Use absolute paths without symlinks. UID 10001 needs read access to source files and write access to local state and the delivery directories. Keep SQLite and temporary scan space local. Provide a trusted CA bundle via `SSL_CERT_FILE` if necessary. Use the RetroHarbor origin without `/api/v1`. Preview needs a **read** token. By default both live modes call the inbox check endpoint and need **read and manage**. The automatic inbox option below uses a read token.
 5. Leave `ENABLE_LIVE=false`, `dryRun=true`, `allowWants=[]` and `externalFallback=false`. Check **Settings → Test connections**, then **Archives**. Wait for a healthy scan and compare the counts with the source. **Wanted → Review archive** lists matching paths, ranks and reasons. Preview only reads RetroHarbor and updates local state. Scanning alone never authorizes a transfer.
 
@@ -59,7 +59,7 @@ Each request generation has one durable claim. A failure before publication can 
 | Ignored | Investigate the failed file and importer before another request. |
 | Arrived / sent | Fulfilled. Collection sync can finish later. |
 
-### Move to NAS or roll back
+### Move the archive or roll back
 
 Switch to preview and reconcile outstanding deliveries. Stop Cartarr, back up state, copy the archive tree with timestamps and compare a relative-path SHA-256 manifest on both copies. Change only the host binding. Retain the source ID, marker, relative names and container path. Verify permissions, scan incrementally and compare per-console counts and sample choices before resuming. Keep the old tree until verified. Restore the previous binding if needed. For an application rollback, stop acquisition and reconcile pending deliveries before restoring the saved image and matching state backup. Never roll back the library or inbox.
 
@@ -73,7 +73,7 @@ CARTARR_BENCH_COUNT=10000 python -m unittest test_archives.ArchiveTest.test_cata
 python browser_smoke.py
 CARTARR_SMOKE_LOCAL=1 python browser_smoke.py
 node --check ui.js
-CARTARR_IMAGE=cartarr:test docker stack config -c portainer.archive.yaml >/dev/null
+CARTARR_IMAGE=cartarr:test CARTARR_NODE=node.example.org docker stack config -c portainer.archive.yaml >/dev/null
 ```
 
-Live checks still needed include actual source layout and marker, API display labels, token scopes, group permissions, hard-link behavior, NAS latency and a single approved end-to-end import. The example stack requires a separately built image.
+Live checks still needed include actual source layout and marker, API display labels, token scopes, group permissions, hard-link behavior, storage latency and a single approved end-to-end import. The example stack requires a separately built image.

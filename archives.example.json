@@ -1,7 +1,7 @@
 {
   "sources": [
     {
-      "id": "family",
+      "id": "main",
       "enabled": true,
       "dryRun": true,
       "root": "/archive",

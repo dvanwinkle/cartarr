@@ -6,4 +6,5 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 CODEX-HANDOFF.md
+.claude/
 *.lock
