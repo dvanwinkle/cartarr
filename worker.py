@@ -42,6 +42,8 @@ for alias, label in {
 }.items():
     FORMATS[alias] = FORMATS[label]
 LIMIT = 128 * 1024 * 1024
+# External phases where Cartarr has not started writing to the inbox.
+TRANSFER = ("submitting", "queued", "tracking")
 
 
 def release_rules(path):

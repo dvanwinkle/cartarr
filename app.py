@@ -16,7 +16,15 @@ from urllib.parse import urlsplit
 from dats import Catalog
 from local import Archives
 from services import Harbor, Prowlarr, RDT, Problem
-from worker import Ledger, Worker, FORMATS, error, release_rules, validate_rules
+from worker import (
+    FORMATS,
+    TRANSFER,
+    Ledger,
+    Worker,
+    error,
+    release_rules,
+    validate_rules,
+)
 
 DEFAULTS = dict(
     RH_URL="",
@@ -212,7 +220,7 @@ class Controller:
             self.archives
             and not self.archives.fallback
             and not any(
-                j["phase"] in ("submitting", "queued", "tracking")
+                j["phase"] in TRANSFER
                 and j["state"] == "waiting"
                 for j in self.store.all().values()
             )
@@ -345,6 +353,28 @@ class Controller:
             self.archives.retry(j)
             self.store.save(j, "Paused • fix source and resume")
             return "Paused • fix source and resume"
+        if op == "cancelTransfer":
+            require(
+                j["phase"] in TRANSFER,
+                "Only a transfer that has not reached delivery can be canceled",
+            )
+            # Block the release so a retry cannot pick the same transfer up again.
+            digest = (j.pop("rule", None) or {}).get("btih")
+            if digest:
+                j["blocked"] = sorted({*j.get("blocked", []), digest})
+            for field in ("progress", "provider", "incident"):
+                j.pop(field, None)
+            j.update(
+                phase="search", matches=[], next=0, retryAt=0, failures=0, paused=False
+            )
+            self.store.save(j, "Operator • canceled external transfer")
+            self.poll()
+            outcome = (
+                self.store.all()[key]["note"]
+                if self.status == "Synced"
+                else self.status
+            )
+            return "Transfer canceled • " + outcome
         if op in ("choose", "remember", "skip", "forget"):
             require(
                 self.archives and j["phase"] == "search", "Local review unavailable"

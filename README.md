@@ -32,7 +32,7 @@ Open http://127.0.0.1:7879 and sign in as **admin** with UI_PASSWORD. Keep the c
 2. **Test connections** reads collections, wants and configured indexers. **Save & sync** starts polling. Preview sends waiting titles to allowed indexers and stores local results. It skips RDTClient and all delivery. Defaults are one minute per sync and six hours per search, up to 20 automatic searches per poll.
 3. Open **Wanted → Releases**. Search by an alternate title, block unwanted hashes, or approve a candidate. Verify redistribution rights and the 40-digit v1 BTIH with the developer. Select the system and matching DAT edition, or enter the developer’s SHA-256 of the **uncompressed cartridge**. An indexer listing cannot establish permission.
 4. In live mode the next sync can automatically submit matching releases. Only a waiting IGDB ID, approved system and exact torrent hash qualify. URL-only, tracker-dependent and v2-only torrents are unsupported. RDTClient may send the hash to a third party.
-5. Use **Queue** for progress and inbox status. **History** shows the last 200 changes from a 5,000-event log. Only arrived or sent confirms a want. A held item needs attention in RetroHarbor.
+5. Use **Queue** for progress and inbox status. A download that has not reached delivery can be canceled and retried from **Details**. **History** shows the last 200 changes from a 5,000-event log. Only arrived or sent confirms a want. A held item needs attention in RetroHarbor.
 
 ## Configuration and delivery
 

@@ -328,6 +328,50 @@ class ArchiveTest(unittest.TestCase):
             self.assertEqual(self.store.all()[7]["phase"], "tracking")
             self.rh.upload.assert_not_called()
 
+    def test_cancel_transfer_retries_locally(self):
+        self.add()
+        config = self.base / "sources.json"
+        config.write_text(json.dumps(self.config))
+        env = {
+            "ARCHIVE_CONFIG": str(config),
+            "ENABLE_LIVE": "true",
+            "MODE": "folder",
+            "RH_URL": "https://example.org",
+            "RH_TOKEN": "synthetic",
+        }
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("app.Harbor", return_value=self.rh),
+        ):
+            controller = Controller(self.store)
+            cancel = dict(action="cancelTransfer", id=7)
+            for phase in ("publishing", "delivered", "local", "search"):
+                self.store.save(dict(self.want, phase=phase, filename="x"), "old")
+                with self.assertRaises(Problem):
+                    controller.action(cancel)
+                self.assertEqual(self.store.all()[7]["phase"], phase)
+            self.assertFalse(list(self.inbox.iterdir()))
+            self.store.save(
+                dict(
+                    self.want,
+                    phase="tracking",
+                    paused=True,
+                    progress=1,
+                    provider="stalledDL",
+                    rule={"btih": "a" * 40},
+                ),
+                "old",
+            )
+            self.assertIn("pending", controller.action(cancel))
+            job = self.store.all()[7]
+            self.assertEqual(job["phase"], "local")
+            self.assertEqual(job["blocked"], ["a" * 40])
+            self.assertFalse(job["paused"])
+            self.assertNotIn("progress", job)
+            self.assertEqual(
+                (self.inbox / job["filename"]).read_bytes(), b"synthetic bytes"
+            )
+
     def test_catalog_speed(self):
         count = int(os.getenv("CARTARR_BENCH_COUNT", "300"))
         for n in range(count):

@@ -18,6 +18,8 @@ let state,
   pending = false;
 const waiting = (j) => !j.removed && j.state === "waiting";
 const active = (j) => waiting(j) && j.phase !== "search";
+const transferring = (j) =>
+  waiting(j) && ["submitting", "queued", "tracking"].includes(j.phase);
 const done = (j) => !j.removed && ["arrived", "sent"].includes(j.state);
 const groups = {
   "All wants": (j) => !j.removed,
@@ -161,6 +163,7 @@ function review() {
     `<div class="bar"><h2>${esc(j.name)} · #${j.id}</h2>${button("Close", "close")}</div>
  <div class="pad"><b>${esc(j.note)}</b><p>${esc(j.detail)} ${esc(j.incident)}</p>${esc(j.filename)}
  ${waiting(j) ? `<div class="pair">${button(j.paused ? "Resume" : "Pause", j.paused ? "resume" : "pause")}${button("Recheck", "recheck")}</div>` : ""}
+ ${transferring(j) ? `<p>Stop tracking this download and start over${state.archives.length ? " with the local archive" : ""}. The release is blocked so it is not picked again. Anything already in RDTClient stays there.</p>${button("Cancel transfer and retry", "cancelTransfer")}` : ""}
  ${j.retryLocal && waiting(j) ? button("Reset failed extraction and pause","retryLocal") : ""}
  ${localReview(j)}
  ${j.approved ? `<div class="hint">Approved · ${esc(j.approved.system)}<br><code>${esc(j.approved.btih)}</code><br>${can ? button("Revoke", "revoke") : ""}</div>` : ""}
@@ -267,6 +270,7 @@ document.onclick = (e) => {
     return;
   }
   if (op==="acceptDrop" && !confirm("Replace the saved inventory with the smaller scan after checking the mount?")) return;
+  if (op==="cancelTransfer" && !confirm(state.config.MODE==="preview" ? "Cancel this transfer and start over?" : "Cancel this transfer and start over? A matching local cartridge can be imported immediately.")) return;
   if (["choose","remember","forget"].includes(op) && state.config.MODE!=="preview" && !confirm("Changing this decision can immediately import an allowed cartridge. Continue?")) return;
   if (p) navigate(p);
   else if (f) {

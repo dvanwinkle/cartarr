@@ -116,6 +116,30 @@ class Console(unittest.TestCase):
         self.c.poll()
         self.assertTrue(self.store.all()[7]["paused"])
 
+    @patch("app.RDT")
+    @patch("app.Prowlarr")
+    @patch("app.Harbor")
+    def test_cancel_does_not_resubmit(self, rh, index, rdt):
+        rh.return_value.wants.return_value = [WANT]
+        index.return_value.search.return_value = [
+            dict(title="Moon", indexer=1, hash=HASH)
+        ]
+        rdt.return_value.lookup.return_value = None
+        self.c.rules = {"7": RULE}
+        self.c.cfg.update(
+            MODE="upload", RDT_URL="http://rdt", RDT_USER="u", RDT_PASSWORD="p"
+        )
+        self.c.cfg["DOWNLOADS"] = "."
+        self.c.poll()
+        self.assertEqual(self.store.all()[7]["phase"], "queued", self.c.status)
+        result = self.c.action(dict(action="cancelTransfer", id=7))
+        self.assertIn("release blocked", result)
+        self.assertEqual(self.store.all()[7]["phase"], "search")
+        rdt.return_value.add.assert_called_once()
+        self.c.action(dict(action="unblock", id=7, hash=HASH))
+        self.c.poll()
+        self.assertEqual(self.store.all()[7]["phase"], "queued")
+
     def test_preview_offline(self):
         self.c.cfg["MODE"] = "upload"
         self.c.action({"action": "preview"})

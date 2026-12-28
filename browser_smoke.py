@@ -70,7 +70,14 @@ def run():
             rh.return_value.systems.return_value = [
                 {"name": "Nintendo 64", "folder": "n64"}
             ]
-        c = Controller(Ledger(":memory:"))
+        store = Ledger(":memory:")
+        if LOCAL:
+            stuck = dict(WANT, systems=["Nintendo 64"], phase="tracking", paused=True)
+            stuck.update(removed=False, progress=0, rule=dict(btih=HASH))
+            store.save(stuck, "Stuck")
+            # Saved jobs lock the origin, so start from an existing installation.
+            os.environ["RH_URL"] = "https://games.example.org"
+        c = Controller(store)
         c.view()
         srv = make_server("127.0.0.1", 0, application(c, "local-example"))
         ports.append(srv.server_port)
@@ -92,6 +99,7 @@ with sync_playwright() as p:
     page.set_default_timeout(5000)
     page.on("pageerror", lambda e: print("error", e))
     page.goto("http://127.0.0.1:" + str(ports[0]))
+    page.click("[data-page=Settings]")
     for key, value in dict(
         RH_URL="https://games.example.org",
         RH_TOKEN="dummy",
@@ -103,6 +111,15 @@ with sync_playwright() as p:
             page.fill("[name=" + key + "]", value)
     page.click("[value=save]")
     if LOCAL:
+        page.on("dialog", lambda d: d.accept())
+        page.get_by_text("Settings saved", exact=True).wait_for()
+        page.click("[data-page=Queue]")
+        page.click('[data-id="7"]')
+        page.click("[data-op=cancelTransfer]")
+        page.get_by_text("Transfer canceled • Would import", exact=False).wait_for()
+        assert not page.locator("[data-op=cancelTransfer]").count()
+        page.click("[data-op=close]")
+        page.click("[data-page=Wanted]")
         page.click('[data-id="7"]')
         page.get_by_text("N64/Moon (USA).zip", exact=True).wait_for()
         assert not page.locator("#search").count()
