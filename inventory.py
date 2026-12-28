@@ -11,6 +11,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from packed import SUFFIXES, TRACKS, members, require
 from services import Problem
 
 SYSTEMS = {
@@ -23,8 +24,19 @@ SYSTEMS = {
     "nds": ("Nintendo DS", ".nds"),
     "genesis": ("Sega Mega Drive/Genesis", ".gen", ".md"),
     "gamegear": ("Sega Game Gear", ".gg"),
+    "psx": ("PlayStation", ".cue"),
 }
-DEFAULT_LIMITS = {"members": 16, "bytes": 512 << 20, "ratio": 200, "reserve": 256 << 20}
+# Systems whose games are a cue sheet with tracks, delivered as one CHD.
+DISCS = {"psx"}
+# Other library folder names for a system.
+ALIASES = {"megadrive": "genesis", "ps": "psx"}
+DEFAULT_LIMITS = {
+    "members": 16,
+    "bytes": 512 << 20,
+    "disc": 1 << 30,
+    "ratio": 200,
+    "reserve": 256 << 20,
+}
 REGIONS = ("USA", "World", "Europe")
 KNOWN_REGIONS = {
     *REGIONS,
@@ -68,11 +80,6 @@ CREATE TABLE IF NOT EXISTS archive_choices(want INTEGER PRIMARY KEY, system TEXT
 CREATE TABLE IF NOT EXISTS archive_receipts(want INTEGER, generation INTEGER, phase TEXT,
  body TEXT, PRIMARY KEY(want,generation));
 """
-
-
-def require(ok, reason):
-    if not ok:
-        raise Problem(reason)
 
 
 def normalize(name):
@@ -123,54 +130,76 @@ def safe_name(name):
     )
 
 
-def inspect_zip(stream, system, limits, info):
-    with zipfile.ZipFile(stream) as archive:
-        require(len(archive.filelist) <= limits["members"], "Too many members")
-        games = []
-        for entry in archive.infolist():
-            name = entry.orig_filename
-            require(safe_name(name) and name == entry.filename, "Unsafe member path")
-            require(
-                stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
-                and not entry.external_attr & 16,
-                "Special member",
-            )
-            require(not entry.flag_bits & 1, "Encrypted member")
-            suffix = Path(name).suffix.lower()
-            require(suffix != ".zip", "Nested ZIP")
-            if (
-                system == "genesis"
-                and suffix == ".md"
-                and Path(name).stem.casefold()
-                in {"readme", "license", "changelog", "credits", "instructions"}
-            ):
-                continue
-            if suffix in (".txt", ".nfo", ".pdf") or (
-                suffix == ".md" and system != "genesis"
-            ):
-                continue
-            require(suffix in SYSTEMS[system][1:], "Unexpected payload or wrong system")
-            games.append(entry)
-        require(len(games) == 1, "Expected one playable cartridge")
-        member = games[0]
-        info.update(member=member.filename, size=member.file_size, crc=member.CRC)
+def inspect_archive(stream, system, limits, info):
+    """Record the one game in an archive. Returns every member in stored order."""
+    disc = system in DISCS
+    listed = members(stream)
+    # A CD has at most 99 tracks, each often stored as its own file.
+    require(
+        len(listed) <= (max(128, limits["members"]) if disc else limits["members"]),
+        "Too many members",
+    )
+    games = []
+    tracks = []
+    for entry in listed:
+        name = entry.name
+        require(safe_name(name), "Unsafe member path")
+        suffix = Path(name).suffix.lower()
+        require(suffix not in SUFFIXES, "Nested archive")
+        if (
+            system == "genesis"
+            and suffix == ".md"
+            and Path(name).stem.casefold()
+            in {"readme", "license", "changelog", "credits", "instructions"}
+        ):
+            continue
+        if (
+            suffix in (".txt", ".nfo", ".pdf")
+            or (suffix == ".md" and system != "genesis")
+            or (disc and suffix in (".htm", ".html"))
+        ):
+            continue
+        if disc and suffix in TRACKS:
+            tracks.append(entry)
+            continue
+        require(suffix in SYSTEMS[system][1:], "Unexpected payload or wrong system")
+        games.append(entry)
+    require(
+        len(games) == 1 and (tracks or not disc),
+        "Expected one cue sheet and its tracks"
+        if disc
+        else "Expected one playable cartridge",
+    )
+    member = games[0]
+    payload = [member, *tracks]
+    require(len({m.name for m in payload}) == len(payload), "Duplicate member")
+    size = sum(m.size for m in payload)
+    info.update(member=member.name, size=size, crc=member.crc)
+    if disc:
+        info["tracks"] = [[m.name, m.size, m.crc] for m in tracks]
         require(
-            0 < member.file_size <= limits["bytes"]
-            and member.file_size <= limits["ratio"] * member.compress_size,
-            "Size or expansion limit",
+            not re.search(
+                r"\bdis[ck] ?\d", info["variant"] + " " + Path(member.name).stem, re.I
+            ),
+            "Multi-disc games are not supported",
         )
-        require(
-            member.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
-            "Unsupported compression",
-        )
-        inner = parse_title(Path(member.filename).stem)
-        for key in ("title", "region", "languages", "revision"):
-            if inner[key] and info[key] and inner[key] != info[key]:
-                raise Problem("Conflicting ZIP and member " + key)
-            if inner[key]:
-                info[key] = inner[key]
-        if inner["variant"]:
-            info["variant"] = inner["variant"]
+    require(
+        all(m.size > 0 for m in payload)
+        and size <= limits["disc" if disc else "bytes"]
+        and (not disc or member.size <= 1 << 17)
+        and size <= limits["ratio"] * (info["archiveSize"] if disc else member.packed),
+        "Size or expansion limit",
+    )
+    require(all(m.supported for m in payload), "Unsupported compression")
+    inner = parse_title(Path(member.name).stem)
+    for key in ("title", "region", "languages", "revision"):
+        if inner[key] and info[key] and inner[key] != info[key]:
+            raise Problem("Conflicting archive and member " + key)
+        if inner[key]:
+            info[key] = inner[key]
+    if inner["variant"]:
+        info["variant"] = inner["variant"]
+    return listed
 
 
 @contextmanager
@@ -354,13 +383,18 @@ class Inventory:
                 st = path.lstat()
                 if (
                     not stat.S_ISREG(st.st_mode)
-                    or path.suffix.lower() != ".zip"
+                    or path.suffix.lower() not in SUFFIXES
                     or not safe_name(path.name)
                 ):
-                    issues.append([relative, "Symlink, unsafe name or non-ZIP"])
+                    issues.append([relative, "Symlink, unsafe name or not a ZIP or 7z"])
                     continue
                 counts[system] += 1
-                tag = stamp(st) + ":v2:" + json.dumps(self.limits, sort_keys=True)
+                limits = {
+                    k: v
+                    for k, v in self.limits.items()
+                    if k != "disc" or system in DISCS
+                }
+                tag = stamp(st) + ":v2:" + json.dumps(limits, sort_keys=True)
                 previous = db.execute(
                     "SELECT stamp,fingerprint,metadata,digest,dat,system FROM archive_files WHERE source=? AND path=?",
                     (key, relative),
@@ -383,7 +417,7 @@ class Inventory:
                     )
                     try:
                         with opened(root, relative) as stream:
-                            inspect_zip(stream, system, self.limits, info)
+                            inspect_archive(stream, system, self.limits, info)
                             require(
                                 stamp(os.fstat(stream.fileno())) == stamp(st),
                                 "Changed during scan",
@@ -398,7 +432,7 @@ class Inventory:
                         ValueError,
                         EOFError,
                     ):
-                        info["issue"] = "Corrupt ZIP"
+                        info["issue"] = "Corrupt archive"
                     fp = fingerprint(key, relative, info)
                     metadata = json.dumps(info)
                     digest, dat = (

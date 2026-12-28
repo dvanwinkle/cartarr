@@ -2,13 +2,13 @@
 
 [![Test and publish](https://github.com/dvanwinkle/cartarr/actions/workflows/ci.yml/badge.svg)](https://github.com/dvanwinkle/cartarr/actions/workflows/ci.yml)
 
-Cartarr is a self-hosted companion to RetroHarbor for acquiring **authorized homebrew**. It matches waiting requests against local ZIP archives and verifies cartridges before inbox delivery. Prowlarr and RDTClient are optional. RetroHarbor handles filing, collections and devices.
+Cartarr is a self-hosted companion to RetroHarbor for acquiring **authorized homebrew**. It matches waiting requests against local ZIP and 7z archives and verifies games before inbox delivery. Prowlarr and RDTClient are optional. RetroHarbor handles filing, collections and devices.
 
 **Alpha.** Start in preview. The integration tests use simulated services. Check your versions, mounts and permissions before enabling live actions.
 
 ![Cartarr Wanted view with synthetic games](docs/preview.png)
 
-## Local ZIP archives
+## Local archives
 
 Start with the [archive setup and recovery guide](docs/ARCHIVES.md), [source configuration](archives.example.json) and [Portainer Swarm example](portainer.archive.yaml). The first scan runs in preview. Open **Archives** for inventory and **Wanted** for ranked cartridge choices.
 

@@ -132,7 +132,7 @@ class ArchiveTest(unittest.TestCase):
         shutil.copytree(self.root, moved)
         self.src["root"] = str(moved)
         self.local = self.build()
-        with patch("inventory.inspect_zip", side_effect=AssertionError):
+        with patch("inventory.inspect_archive", side_effect=AssertionError):
             self.assertEqual(self.tick()["local"]["pick"], choice)
         self.root = moved
         self.add(Path(choice["path"]).stem, data=b"different")
@@ -154,7 +154,7 @@ class ArchiveTest(unittest.TestCase):
         (self.base / "away").rename(self.root)
         self.inv.refresh(force=True, cancel=lambda: True)
         self.assertIn("canceled", self.inv.status["games"])
-        with patch("inventory.inspect_zip", side_effect=PermissionError):
+        with patch("inventory.inspect_archive", side_effect=PermissionError):
             self.inv.refresh(force=True)
         self.assertFalse(self.inv.health)
         self.assertIn("Would import", self.tick()["note"])
@@ -379,7 +379,7 @@ class ArchiveTest(unittest.TestCase):
         self.add()
         self.tick()
         start = time.perf_counter()
-        with patch("inventory.inspect_zip", side_effect=AssertionError):
+        with patch("inventory.inspect_archive", side_effect=AssertionError):
             for _ in range(100):
                 self.local.evaluate(self.want)
             elapsed = (time.perf_counter() - start) * 10

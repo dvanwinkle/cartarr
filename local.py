@@ -8,21 +8,22 @@ import shutil
 import tempfile
 import time
 import uuid
-import zipfile
-import zlib
 from pathlib import Path
 
 from inventory import (
+    ALIASES,
+    DISCS,
     REGIONS,
     SYSTEMS,
     Inventory,
     fingerprint,
-    inspect_zip,
+    inspect_archive,
     opened,
     parse_title,
     require,
     stamp,
 )
+from packed import build_chd, unpack
 from services import Problem
 from worker import error
 
@@ -86,9 +87,7 @@ class Archives:
         try:
             for row in rh.systems():
                 code = row["folder"]
-                names.setdefault(row["name"], set()).add(
-                    "genesis" if code == "megadrive" else code
-                )
+                names.setdefault(row["name"], set()).add(ALIASES.get(code, code))
         except (Problem, OSError, KeyError, TypeError, ValueError):
             names = {}
         self.mapping = {
@@ -275,7 +274,7 @@ class Archives:
             )
             require(changed.rowcount, "Claim no longer current")
 
-    def reconcile(self, rh, job, receipt):
+    def reconcile(self, rh, job, receipt, live):
         job.update(phase="local", filename=receipt["filename"])
         phase = receipt["phase"]
         if phase in ("extracting", "failed", "canceled"):
@@ -283,7 +282,8 @@ class Archives:
             return "Needs review • " + receipt.get(
                 "error", "Interrupted before publication"
             )
-        items = rh.inbox()["items"]
+        inbox = rh.inbox()
+        items = inbox["items"]
         rows = [
             r
             for r in items
@@ -293,8 +293,7 @@ class Archives:
             and r["id"] not in receipt["baseline"]
             and (
                 not r.get("system")
-                or r["system"] == receipt["system"]
-                or (r["system"] == "megadrive" and receipt["system"] == "genesis")
+                or ALIASES.get(r["system"], r["system"]) == receipt["system"]
             )
             and r["id"] == receipt.get("inboxId", r["id"])
         ]
@@ -304,6 +303,13 @@ class Archives:
                 inboxId=item["id"], outcome=item["state"], detail=item.get("detail", "")
             )
             self.record(job, receipt, phase)
+            if (
+                live
+                and item["state"] == "held"
+                and not item.get("system")
+                and receipt["system"] in DISCS
+            ):
+                return self.assign(rh, inbox, item, receipt["system"])
         if receipt.get("outcome"):
             return (
                 OUTCOMES.get(receipt["outcome"], "Needs review")
@@ -318,6 +324,21 @@ class Archives:
             " • " + receipt["error"] if receipt.get("error") else ""
         )
 
+    def assign(self, rh, inbox, item, system):
+        """A CHD can hold a disc for many systems, so RetroHarbor asks which."""
+        folder = next(
+            (f for f in inbox.get("folders", []) if ALIASES.get(f, f) == system),
+            system,
+        )
+        try:
+            rh.assign(item["id"], folder)
+        except Problem as exc:
+            return (
+                f"Needs review • Choose {SYSTEMS[system][0]} for this file in the "
+                f"RetroHarbor inbox, or use a manage token • {exc}"
+            )
+        return "Processing • system confirmed"
+
     def step(self, rh, job, mode):
         job.setdefault("generation", 1)
         key = (job["id"], job["generation"])
@@ -326,7 +347,9 @@ class Archives:
         ).fetchone()
         if row:
             job["local"] = {"status": "Already pending", "choices": []}
-            return self.reconcile(rh, job, json.loads(row[0]))
+            return self.reconcile(
+                rh, job, json.loads(row[0]), self.allowed_live(job, mode)
+            )
         report = job["local"] = self.evaluate(job)
         if report["status"] == "Missing" and self.fallback_ok(job, mode):
             report["fallback"] = True
@@ -344,9 +367,8 @@ class Archives:
         )
         if pick["region"] and pick["region"] not in name:
             name += " (" + pick["region"] + ")"
-        filename = (
-            f"{name} ({job['id']}-{uuid.uuid4().hex[:16]})"
-            + Path(pick["member"]).suffix.lower()
+        filename = f"{name} ({job['id']}-{uuid.uuid4().hex[:16]})" + (
+            ".chd" if pick["system"] in DISCS else Path(pick["member"]).suffix.lower()
         )
         job.pop("retryLocal", None)
         receipt = dict(
@@ -378,7 +400,7 @@ class Archives:
             phase = receipt["phase"]
             self.record(job, receipt, "failed" if phase == "extracting" else phase)
             if phase == "intent":
-                return self.reconcile(rh, job, receipt)
+                return self.reconcile(rh, job, receipt, True)
             if phase == "extracting":
                 job["retryLocal"] = True
             return "Needs review • " + receipt["error"]
@@ -389,6 +411,7 @@ class Archives:
         source = pick["source"]
         root = Path(inv.enabled[source]["root"])
         folder = receipt["method"] == "folder"
+        disc = pick["system"] in DISCS
         if self.automatic_inbox:
             require(
                 folder and self.inbox.is_dir() and self.inbox.resolve() == self.inbox,
@@ -408,119 +431,103 @@ class Archives:
                 "Need sibling staging and inbox on one filesystem",
             )
         require(
-            shutil.disk_usage(self.stage).free >= inv.limits["reserve"] + pick["size"],
+            shutil.disk_usage(self.stage).free
+            >= inv.limits["reserve"] + pick["size"] * (2 if disc else 1),
             "Insufficient staging space",
         )
         require(
             inv.probe(source) == inv.health[source], "Source changed before extraction"
         )
-        tmp = tempfile.NamedTemporaryFile(
-            dir=self.stage, prefix="cartarr-", delete=False
-        )
-        path = Path(tmp.name)
-        try:
-            with opened(root, pick["path"]) as stream:
-                st = os.fstat(stream.fileno())
-                require(
-                    stamp(st) == f"{pick['archiveSize']}:{pick['mtime']}",
-                    "Archive changed • rescan",
+        with (
+            tempfile.TemporaryDirectory(
+                dir=self.stage, prefix="cartarr-", ignore_cleanup_errors=True
+            ) as work,
+            opened(root, pick["path"]) as stream,
+        ):
+            st = os.fstat(stream.fileno())
+            require(
+                stamp(st) == f"{pick['archiveSize']}:{pick['mtime']}",
+                "Archive changed • rescan",
+            )
+            info = dict(
+                parse_title(Path(pick["path"]).stem),
+                system=pick["system"],
+                archiveSize=st.st_size,
+                mtime=st.st_mtime_ns,
+                issue="",
+            )
+            listed = inspect_archive(stream, pick["system"], inv.limits, info)
+            require(
+                fingerprint(source, pick["path"], info) == pick["fingerprint"],
+                "Archive fingerprint changed",
+            )
+            if disc:
+                path, sha = build_chd(
+                    stream,
+                    listed,
+                    pick["member"],
+                    [name for name, _, _ in pick["tracks"]],
+                    work,
                 )
-                info = dict(
-                    parse_title(Path(pick["path"]).stem),
-                    system=pick["system"],
-                    archiveSize=st.st_size,
-                    mtime=st.st_mtime_ns,
-                    issue="",
-                )
-                inspect_zip(stream, pick["system"], inv.limits, info)
-                require(
-                    fingerprint(source, pick["path"], info) == pick["fingerprint"],
-                    "Archive fingerprint changed",
-                )
-                with zipfile.ZipFile(stream) as archive, tmp as output:
-                    member = archive.getinfo(pick["member"])
-                    require(
-                        member.file_size == pick["size"]
-                        and member.CRC == pick["crc"]
-                        and member.file_size
-                        <= inv.limits["ratio"] * member.compress_size
-                        and len(archive.filelist) <= inv.limits["members"],
-                        "ZIP changed",
-                    )
-                    digest = hashlib.sha256()
-                    crc = length = 0
-                    with archive.open(member) as payload:
-                        while block := payload.read(1 << 18):
-                            length += len(block)
-                            require(
-                                length <= min(pick["size"], inv.limits["bytes"]),
-                                "Payload exceeds limit",
-                            )
-                            crc = zlib.crc32(block, crc)
-                            digest.update(block)
-                            output.write(block)
-                    require(
-                        length == pick["size"] and crc == pick["crc"],
-                        "Length or CRC mismatch",
-                    )
-                    if folder:
-                        os.fchmod(output.fileno(), 0o640)
-                    output.flush()
-                    os.fsync(output.fileno())
-                sha = digest.hexdigest()
-                require(
-                    not pick["digest"] or pick["digest"] == sha,
-                    "Content digest changed",
-                )
-                dat = next(
-                    (
-                        r["name"]
-                        for r in self.catalog.matches(job, SYSTEMS[pick["system"]][0])
-                        if r["sha256"] == sha
-                    ),
-                    None,
-                )
-                with self.db:
-                    self.db.execute(
-                        "UPDATE archive_files SET digest=?,dat=? WHERE fingerprint=?",
-                        (sha, dat, pick["fingerprint"]),
-                    )
-                baseline = rh.inbox()
-                require(
-                    folder or baseline.get("writable") is True, "Inbox is read-only"
-                )
-                receipt.update(
-                    sha256=sha, baseline=[r["id"] for r in baseline["items"]]
-                )
-                current = next((w for w in rh.wants() if w["id"] == job["id"]), None)
-                require(
-                    current
-                    and current["state"] == "waiting"
-                    and all(
-                        current.get(k) == job.get(k)
-                        for k in ("name", "systems", "year", "collection")
-                    ),
-                    "Want changed • canceled",
-                )
-                require(
-                    inv.probe(source) == inv.health[source]
-                    and os.path.samestat(st, (root / pick["path"]).lstat())
-                    and stamp(os.fstat(stream.fileno())) == stamp(st),
-                    "Archive changed before publication",
-                )
-                require(
-                    all(inv.probe(k) == inv.health.get(k) for k in inv.enabled),
-                    "Archive availability changed",
-                )
-                self.record(job, receipt, "intent")
+            else:
+                path = Path(work) / "game"
+                with path.open("xb") as output:
+                    sha = unpack(stream, listed, {pick["member"]: output})
+            require(
+                not pick["digest"] or pick["digest"] == sha,
+                "Content digest changed",
+            )
+            with path.open("rb") as output:
                 if folder:
-                    os.link(path, self.inbox / receipt["filename"])
-                else:
-                    with path.open("rb") as payload:
-                        rh.upload(receipt["filename"], payload)
-                self.record(job, receipt, "published")
-                if not self.automatic_inbox:
-                    rh.check()
-        finally:
-            tmp.close()
-            path.unlink(missing_ok=True)
+                    os.fchmod(output.fileno(), 0o640)
+                os.fsync(output.fileno())
+                published = hashlib.file_digest(output, "sha256").hexdigest()
+            dat = next(
+                (
+                    r["name"]
+                    for r in self.catalog.matches(job, SYSTEMS[pick["system"]][0])
+                    if r["sha256"] == sha
+                ),
+                None,
+            )
+            with self.db:
+                self.db.execute(
+                    "UPDATE archive_files SET digest=?,dat=? WHERE fingerprint=?",
+                    (sha, dat, pick["fingerprint"]),
+                )
+            baseline = rh.inbox()
+            require(folder or baseline.get("writable") is True, "Inbox is read-only")
+            receipt.update(
+                sha256=published,
+                size=path.stat().st_size,
+                baseline=[r["id"] for r in baseline["items"]],
+            )
+            current = next((w for w in rh.wants() if w["id"] == job["id"]), None)
+            require(
+                current
+                and current["state"] == "waiting"
+                and all(
+                    current.get(k) == job.get(k)
+                    for k in ("name", "systems", "year", "collection")
+                ),
+                "Want changed • canceled",
+            )
+            require(
+                inv.probe(source) == inv.health[source]
+                and os.path.samestat(st, (root / pick["path"]).lstat())
+                and stamp(os.fstat(stream.fileno())) == stamp(st),
+                "Archive changed before publication",
+            )
+            require(
+                all(inv.probe(k) == inv.health.get(k) for k in inv.enabled),
+                "Archive availability changed",
+            )
+            self.record(job, receipt, "intent")
+            if folder:
+                os.link(path, self.inbox / receipt["filename"])
+            else:
+                with path.open("rb") as payload:
+                    rh.upload(receipt["filename"], payload)
+            self.record(job, receipt, "published")
+            if not self.automatic_inbox:
+                rh.check()

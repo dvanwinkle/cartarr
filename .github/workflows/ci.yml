@@ -18,6 +18,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends 7zip mame-tools
           pip install -r requirements.txt
           python -m unittest -v
           node --check ui.js
@@ -45,6 +46,7 @@ jobs:
       - name: Smoke test an isolated preview
         run: |
           docker build -t cartarr:test .
+          docker run --rm -v "$PWD:/src:ro" -w /src cartarr:test python -m unittest -v test_discs
           docker run --rm -d --name smoke -p 127.0.0.1:7879:7879 --read-only -v /config -e UI_PASSWORD=synthetic-test-password cartarr:test
           curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:7879/health
           curl -fsS -u admin:synthetic-test-password http://127.0.0.1:7879/state | grep preview

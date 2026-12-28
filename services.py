@@ -139,6 +139,13 @@ class Harbor(Client):
     def inbox(self):
         return self.call("/api/v1/inbox")
 
+    def assign(self, key, system):
+        return self.call(
+            f"/api/v1/inbox/{int(key)}",
+            json.dumps({"action": "add", "system": system}).encode(),
+            "application/json",
+        )
+
     def upload(self, name, payload):
         self.call(
             "/api/v1/inbox/upload?" + urlencode({"name": name}),

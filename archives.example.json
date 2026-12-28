@@ -25,6 +25,7 @@
   "limits": {
     "members": 16,
     "bytes": 536870912,
+    "disc": 1073741824,
     "ratio": 200,
     "reserve": 268435456
   }
