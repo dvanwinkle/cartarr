@@ -93,6 +93,21 @@ class ArchiveTest(unittest.TestCase):
         ).tick()
         return self.store.all()[7]
 
+    def test_feature_tags(self):
+        plain = "Moon (USA, Europe) (SGB Enhanced) (GB Compatible)"
+        self.add(plain)
+        self.add("Moon (USA) (Beta) (SGB Enhanced, GB Compatible)")
+        self.add("Moon (USA) (GB Compatible) (Aftermarket)")
+        job = self.tick()
+        self.assertEqual(job["local"]["pick"]["path"], f"GB/{plain}.zip")
+        reasons = [c["reason"] for c in job["local"]["choices"] if not c["eligible"]]
+        self.assertEqual(len(reasons), 2)
+        self.assertTrue(any("Beta" in r for r in reasons))
+        # Stored scan data and fingerprints stay as they were.
+        self.assertIn("GB Compatible", job["local"]["pick"]["variant"])
+        self.tick("folder")
+        self.assertEqual(len(list(self.inbox.glob("*.gb"))), 1)
+
     def test_rank_and_platform(self):
         for title in (
             "Moon (USA) (Beta)",

@@ -20,6 +20,7 @@ from inventory import (
     inspect_archive,
     opened,
     parse_title,
+    variant,
     require,
     stamp,
 )
@@ -156,7 +157,7 @@ class Archives:
                 region = info["region"]
                 regions = src.get("regions", REGIONS)
                 lang = src.get("language", "En")
-                reason = info["issue"] or info["variant"]
+                reason = info["issue"] or variant(info, path)
                 territories = region.split(", ")
                 preference = next(
                     (i for i, r in enumerate(regions) if r in territories), None

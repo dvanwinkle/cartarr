@@ -68,6 +68,8 @@ LANGS = {
     "Fi",
     "No",
 }
+# Cartridge features that No-Intro lists for the standard release.
+FEATURES = {"SGB Enhanced", "GB Compatible", "NDSi Enhanced"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS archive_files(
  source TEXT, path TEXT, system TEXT, title TEXT, stamp TEXT, fingerprint TEXT,
@@ -119,6 +121,27 @@ def parse_title(name):
         else:
             result["variant"] = "Special or unknown tag: " + tag
     return result
+
+
+def variant(info, path):
+    """Name what makes an edition special, apart from plain cartridge features.
+
+    The stored variant is part of the fingerprint and holds only the last tag, so
+    leave it alone and read the names again.
+    """
+
+    def plain(match):
+        tags = {t.strip() for t in match[1].split(",")}
+        return "" if tags <= FEATURES else match[0]
+
+    if not info["variant"]:
+        return ""
+    for name in (path, info.get("member")):
+        if name:
+            name = re.sub(r"\(([^()]*)\)", plain, Path(name).stem)
+            if found := parse_title(name)["variant"]:
+                return found
+    return ""
 
 
 def safe_name(name):
